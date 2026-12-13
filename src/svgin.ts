@@ -9,6 +9,7 @@ import type { Item } from "./core/types";
 import { contours, type Grid } from "./core/outline";
 import { simplify } from "./core/simplify";
 import { skeletonPaths, smoothPath } from "./core/skeleton";
+import { glyph, hasGlyph } from "./core/font";
 
 export interface SvgLayer {
   name: string;
@@ -153,6 +154,39 @@ function ellipse(cx: number, cy: number, rx: number, ry: number, tol: number): n
 const pts = (el: Element, a: string) => (el.getAttribute(a) ?? "").trim().split(/[\s,]+/).filter(Boolean).map(Number);
 const len = (el: Element, a: string) => parseFloat(el.getAttribute(a) ?? "0") || 0;
 
+/**
+ * A <text> in the pen font, letter by letter where the browser laid it out (position,
+ * advance, per-letter turn), in the text's own user units. Null when the font lacks a
+ * letter or the layout cannot be matched to the text: then it is traced instead.
+ */
+function penFontText(t: SVGTextElement): number[][] | null {
+  const str = (t.textContent ?? "").replace(/\s+/g, " ").trim();
+  let n: number;
+  try { n = t.getNumberOfChars(); } catch { return null; }
+  if (!str || n !== str.length) return null;
+  for (const ch of str) if (!hasGlyph(ch)) return null;
+  const fs = parseFloat(getComputedStyle(t).fontSize) || 16;
+  const sc = (0.72 * fs) / 6; // capitals of the pen font as tall as a typical font's
+  const out: number[][] = [];
+  for (let i = 0; i < n; i++) {
+    const strokes = glyph(str[i]);
+    if (!strokes?.length) continue;
+    const a = t.getStartPositionOfChar(i), b = t.getEndPositionOfChar(i);
+    const adv = Math.hypot(b.x - a.x, b.y - a.y);
+    const scx = Math.min(sc, (adv * 0.7) / 4); // leave a gap between letters; narrow cells squeeze it
+    const r = (t.getRotationOfChar(i) * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+    for (const q of strokes) {
+      const p: number[] = [];
+      for (let k = 0; k < q.length; k += 2) {
+        const u = adv / 2 + (q[k] - 2) * scx, v = -q[k + 1] * sc; // y down
+        p.push(a.x + u * c - v * s, a.y + u * s + v * c);
+      }
+      out.push(p);
+    }
+  }
+  return out;
+}
+
 /** Rasterise one <text> and trace it; returns polylines in the text's own user units. */
 async function traceText(t: SVGTextElement, fill: "stroke" | "outline" | "hatch", unitsPerMm: number): Promise<number[][]> {
   let bb: DOMRect;
@@ -289,6 +323,8 @@ export async function readSvg(text: string, textMode: "stroke" | "outline" | "ha
         if (textMode === "skip") continue;
         texts++;
         const unitsPerMm = 1 / Math.max(sx, sy) / Math.max(1e-9, Math.hypot(m.a, m.b));
+        const pen = textMode === "stroke" ? penFontText(el as SVGTextElement) : null;
+        if (pen) { for (const q of pen) add(q); continue; }
         textJobs.push(traceText(el as SVGTextElement, textMode, 1 / unitsPerMm).then((lines) => { for (const q of lines) add(q); }));
         continue;
       }
