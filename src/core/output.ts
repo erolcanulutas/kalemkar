@@ -78,6 +78,11 @@ function itemTimes(layers: PenLayer[], s: Settings): { t: number[]; drawMm: numb
   return { t, drawMm, travelMm };
 }
 
+/** Seconds per item across all layers in drawing order: the replay's clock. */
+export function timeline(d: Drawing, s: Settings): number[] {
+  return itemTimes(d.layers, s).t;
+}
+
 /** Indices of the items after which the program pauses (M0). */
 function pausePoints(t: number[], everyMin: number): Set<number> {
   const out = new Set<number>();

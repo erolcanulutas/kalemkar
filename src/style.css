@@ -441,3 +441,5 @@ input.text {
 
 .lbl label { cursor: pointer; }
 .stage.cropping canvas { cursor: grab; }
+.tools .icon-btn { min-width: 30px; padding-inline: 8px; }
+.tools .icon-btn:disabled { opacity: 0.35; cursor: default; }

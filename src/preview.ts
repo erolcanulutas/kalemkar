@@ -6,7 +6,7 @@ import type { Drawing, Place } from "./core/types";
 import type { Crop } from "./core/settings";
 
 export interface Show {
-  upto: number; // 0..1 of all items, in drawing order (layer after layer)
+  upto: number; // 0..1 of the machine's time, in drawing order (layer after layer)
   travel: boolean;
   image: boolean;
   margin: number;
@@ -47,6 +47,8 @@ export class Preview {
   private by = 0;
   moveMode = false;
   marker = false; // show where the pen is (during the animation)
+  private cum: Float64Array | null = null; // cumulative seconds at the end of each item
+  private part: { li: number; path: Path2D; dots: Path2D } | null = null; // the item being drawn
   cropState: CropState | null = null;
 
   constructor(private canvas: HTMLCanvasElement, private hooks: MoveHooks) {
@@ -146,6 +148,15 @@ export class Preview {
     return u > u0 && u < u1 && v > v0 && v < v1 ? { move: true } : null;
   }
 
+  /** Seconds per item (all layers, in order), so the replay runs at the machine's pace. */
+  setTimeline(t: number[]) {
+    const c = new Float64Array(t.length);
+    let a = 0;
+    t.forEach((v, i) => (c[i] = a += Math.max(1e-6, v)));
+    this.cum = c;
+    this.built = -1;
+  }
+
   set(drawing: Drawing, place: Place, img: CanvasImageSource | null, show: Show) {
     const sizeChanged = !this.drawing || this.drawing.width !== drawing.width || this.drawing.height !== drawing.height;
     this.drawing = drawing;
@@ -192,14 +203,88 @@ export class Preview {
   private build() {
     const d = this.drawing!, sh = this.show!;
     const total = d.layers.reduce((a, l) => a + l.items.length, 0);
-    const want = Math.round(total * sh.upto);
+    const cum = this.cum && this.cum.length === total ? this.cum : null;
+    // items finished by now, and how far into the next one (0..1)
+    let want = total, frac = 0;
+    if (sh.upto < 1) {
+      if (cum) {
+        const T = cum[total - 1] * sh.upto;
+        let lo = 0, hi = total; // first item ending after T
+        while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] <= T) lo = m + 1; else hi = m; }
+        want = lo;
+        const t0 = lo ? cum[lo - 1] : 0;
+        if (lo < total) frac = (T - t0) / (cum[lo] - t0);
+      } else {
+        const x = total * sh.upto;
+        want = Math.floor(x);
+        frac = x - want;
+      }
+    }
+    this.buildTo(want);
+    this.part = want < total && frac > 0 ? this.partial(want, frac) : null;
+  }
+
+  /** The item at global index `k`, drawn `f` (0..1) of the way; moves the pen marker there. */
+  private partial(k: number, f: number): { li: number; path: Path2D; dots: Path2D } | null {
+    const d = this.drawing!;
+    let li = 0;
+    while (li < d.layers.length && k >= d.layers[li].items.length) k -= d.layers[li++].items.length;
+    const L = d.layers[li];
+    if (!L) return null;
+    const it = L.items[k], path = new Path2D(), dots = new Path2D(), pr = L.width / 2;
+    let x0 = k === 0 ? 0 : this.bx, y0 = k === 0 ? 0 : this.by;
+    if (it.kind === "line") {
+      const p = it.pts;
+      if (p.length === 2) {
+        dots.moveTo(p[0] + pr, p[1]); dots.arc(p[0], p[1], pr, 0, 2 * Math.PI);
+        this.bx = p[0]; this.by = p[1];
+        return { li, path, dots };
+      }
+      let len = 0;
+      for (let i = 2; i < p.length; i += 2) len += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]);
+      let left = len * f;
+      path.moveTo(p[0], p[1]);
+      x0 = p[0]; y0 = p[1];
+      for (let i = 2; i < p.length; i += 2) {
+        const seg = Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]);
+        if (seg >= left) {
+          const u = seg ? left / seg : 0;
+          x0 = p[i - 2] + (p[i] - p[i - 2]) * u; y0 = p[i - 1] + (p[i + 1] - p[i - 1]) * u;
+          path.lineTo(x0, y0);
+          break;
+        }
+        left -= seg;
+        x0 = p[i]; y0 = p[i + 1];
+        path.lineTo(x0, y0);
+      }
+    } else {
+      // whole rings first, then the open part of the current one
+      const n = it.r.length, x = f * n, full = Math.floor(x);
+      for (let j = 0; j < full; j++) {
+        const r = it.r[j];
+        if (r <= 0) { dots.moveTo(it.cx + pr, it.cy); dots.arc(it.cx, it.cy, pr, 0, 2 * Math.PI); }
+        else { path.moveTo(it.cx + r, it.cy); path.arc(it.cx, it.cy, r, 0, 2 * Math.PI); }
+      }
+      const r = it.r[Math.min(full, n - 1)], a = (x - full) * 2 * Math.PI;
+      if (full < n && r > 0) { path.moveTo(it.cx + r, it.cy); path.arc(it.cx, it.cy, r, 0, a); }
+      x0 = it.cx + r * Math.cos(a); y0 = it.cy + r * Math.sin(a);
+    }
+    this.bx = x0; this.by = y0;
+    return { li, path, dots };
+  }
+
+  /** Add whole items to the paths until `want` of them are in. */
+  private buildTo(want: number) {
+    const d = this.drawing!;
     if (this.built < 0 || want < this.built) {
       this.ink = d.layers.map(() => new Path2D());
       this.dots = d.layers.map(() => new Path2D());
       this.trav = new Path2D();
       this.built = 0;
       this.bx = this.by = 0;
+      this.lastEnd = null;
     }
+    if (this.lastEnd) { this.bx = this.lastEnd[0]; this.by = this.lastEnd[1]; } // undo the partial item's marker
     if (want === this.built) return;
     let base = 0;
     for (let li = 0; li < d.layers.length; li++) {
@@ -230,7 +315,9 @@ export class Preview {
       base += L.items.length;
     }
     this.built = want;
+    this.lastEnd = [this.bx, this.by];
   }
+  private lastEnd: [number, number] | null = null;
 
   /** Crop mode: the whole image, the part cut off darkened, the crop frame and its grips. */
   private drawCrop(H: number) {
@@ -330,6 +417,7 @@ export class Preview {
       c.lineWidth = L.width;
       c.stroke(this.ink[li]);
       c.fill(this.dots[li]);
+      if (this.part?.li === li) { c.stroke(this.part.path); c.fill(this.part.dots); }
     });
     if (this.cropState) this.drawCrop(H);
     if (this.marker) {

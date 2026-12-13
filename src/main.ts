@@ -1,6 +1,6 @@
 import "./style.css";
 import { DEFAULTS, DEFAULT_LAYER, PAPERS, STYLE_NAMES, cropPlace, drawArea, fitScale, fullPlace, paperSize, placeImage, placementFor, withDefaults, withLayerDefaults, type Crop, type Layer, type Settings, type StyleId } from "./core/settings";
-import { EXT, stats, writeFrame, writeGcode, writePenTest, writeSvg } from "./core/output";
+import { EXT, stats, writeFrame, writeGcode, writePenTest, writeSvg, timeline } from "./core/output";
 import { PRESETS } from "./core/presets";
 import { INFO } from "./info";
 import type { Drawing, Place } from "./core/types";
@@ -33,7 +33,8 @@ app.innerHTML = `
     <div class="busy" id="busy">Drawing…</div>
     <div class="drop" id="drop">Drop an image</div>
     <div class="tools">
-      <button class="btn small play" id="v-play" title="Play the drawing in pen order">▶ Play</button>
+      <button class="btn small play" id="v-play" title="Play the drawing in pen order (Space)">▶ Play</button>
+      <button class="btn small icon-btn" id="v-stop" title="Stop: back to the whole drawing" disabled>■</button>
       <select id="v-speed" title="How long the replay takes">
         <option value="5">5 s</option><option value="15" selected>15 s</option><option value="30">30 s</option><option value="60">1 min</option>
       </select>
@@ -857,6 +858,7 @@ function drawPreview() {
     if (l) { pl.color = l.pen.color; pl.name = l.name; }
   });
   if (preview.cropState && srcBmp) preview.cropState = { full: fullNow(), img: srcBmp, c: { ...S.image.crop } };
+  preview.setTimeline(timeline(result.drawing, S));
   preview.set(result.drawing, result.place, imgBitmap, showOpts());
   renderStats();
 }
@@ -898,8 +900,14 @@ function renderStats() {
 
 const upto = $<HTMLInputElement>("v-upto");
 upto.addEventListener("input", () => {
-  stopPlay();
+  // scrubbing: playback pauses where you let go, and resumes from there
+  if (playing) pausePlay();
   view.upto = +upto.value / 1000;
+  if (view.upto >= 1) stopPlay();
+  else {
+    preview.marker = true;
+    setPlayUi("paused");
+  }
   preview.update(showOpts());
 });
 $<HTMLInputElement>("v-travel").addEventListener("change", (e) => { view.travel = (e.target as HTMLInputElement).checked; preview.update(showOpts()); });
@@ -941,30 +949,63 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && preview.
 $("v-move").addEventListener("click", () => setMoveMode(!preview.moveMode));
 // ---------- animation ----------
 
-let playing = 0;
+// Three states: stopped (the whole drawing), playing, paused (part drawn, pen marker shown).
+let playing = 0; // animation frame id while playing
+let lastFrame = 0;
+const playBtn = $("v-play"), stopBtn = $<HTMLButtonElement>("v-stop"), speed = $<HTMLSelectElement>("v-speed");
+function setPlayUi(state: "stopped" | "playing" | "paused") {
+  playBtn.textContent = state === "playing" ? "❚❚ Pause" : state === "paused" ? "▶ Resume" : "▶ Play";
+  playBtn.classList.toggle("on", state === "playing");
+  stopBtn.disabled = state === "stopped";
+}
+function showProgress() {
+  upto.value = String(Math.round(view.upto * 1000));
+  preview.update(showOpts());
+}
+function pausePlay() {
+  cancelAnimationFrame(playing);
+  playing = 0;
+  setPlayUi("paused");
+  preview.render();
+}
+/** Stop: the whole drawing again, no marker. */
 function stopPlay() {
-  if (!playing) return;
   cancelAnimationFrame(playing);
   playing = 0;
   preview.marker = false;
-  $("v-play").textContent = "▶ Play";
-  preview.render();
+  view.upto = 1;
+  setPlayUi("stopped");
+  showProgress();
 }
-$("v-play").addEventListener("click", () => {
-  if (playing) { stopPlay(); return; }
-  if (view.upto >= 0.999) view.upto = 0;
-  const dur = +$<HTMLSelectElement>("v-speed").value * 1000;
-  const from = view.upto, t0 = performance.now();
+function startPlay() {
+  if (!result) return;
+  if (view.upto >= 0.999) view.upto = 0; // from the start, unless resuming
   preview.marker = true;
-  $("v-play").textContent = "❚❚ Pause";
+  setPlayUi("playing");
+  lastFrame = performance.now();
   const step = (now: number) => {
-    view.upto = Math.min(1, from + (now - t0) / dur);
-    upto.value = String(Math.round(view.upto * 1000));
-    preview.update(showOpts());
-    if (view.upto < 1) playing = requestAnimationFrame(step);
-    else { playing = 0; stopPlay(); }
+    // advance by the time since the last frame, so a speed change applies at once
+    view.upto = Math.min(1, view.upto + (now - lastFrame) / (+speed.value * 1000));
+    lastFrame = now;
+    if (view.upto >= 1) {
+      playing = 0;
+      stopPlay();
+      return;
+    }
+    showProgress();
+    playing = requestAnimationFrame(step);
   };
   playing = requestAnimationFrame(step);
+}
+playBtn.addEventListener("click", () => (playing ? pausePlay() : startPlay()));
+stopBtn.addEventListener("click", stopPlay);
+document.addEventListener("keydown", (e) => {
+  if (e.code !== "Space" || e.repeat) return;
+  const t = e.target as HTMLElement;
+  if (t.closest("input, select, textarea, button")) return;
+  e.preventDefault();
+  if (playing) pausePlay();
+  else startPlay();
 });
 
 // ---------- downloads ----------
