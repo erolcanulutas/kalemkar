@@ -459,3 +459,7 @@ input.text {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Cpath fill='none' stroke='%2327346b' stroke-width='1.3' stroke-linecap='round' d='M4 24c3-10 6-14 8-12s-4 12-2 12 5-9 7-8-2 7 0 8 4-5 6-5-1 5 1 5 4-3 6-4'/%3E%3C/svg%3E");
 }
 textarea { width: 100%; min-width: 0; font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--rule); border-radius: 3px; background: var(--paper-input, #fffdf8); resize: vertical; }
+.svg-layer { display: grid; grid-template-columns: 18px 26px minmax(0, 1fr) 92px; gap: 6px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--rule-soft); }
+.svg-layer b { font-weight: 500; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svg-layer b i { font-style: normal; font-size: 11px; color: var(--ink-3, #8a8170); }
+.svg-layer input[type="color"] { width: 24px; height: 22px; padding: 0; border: 0; background: none; }

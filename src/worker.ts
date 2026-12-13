@@ -39,16 +39,87 @@ function textLayer(l: Layer, paper: { w: number; h: number }): Item[] {
   const p = l.text;
   return textItems(g, { cx: paper.w / 2 + p.x, cy: paper.h / 2 + p.y, rot: p.angle }, p.fill, Math.max(l.pen.width * 0.8, p.spacing), (x, y) => x >= 0 && x <= paper.w && y >= 0 && y <= paper.h);
 }
-import { channel, drawArea, paperSize, placeImage, type Settings } from "./core/settings";
-import type { Drawing, PenLayer } from "./core/types";
+import { channel, svgPen, drawArea, paperSize, placeImage, type Settings } from "./core/settings";
+import type { Drawing, PenLayer, Place } from "./core/types";
+import type { SvgDrawing } from "./svgin";
 
 let img: { rgba: Uint8ClampedArray; w: number; h: number } | null = null;
 const channels = new Map<string, Float32Array>();
 
-export type Req = { type: "image"; rgba: Uint8ClampedArray; w: number; h: number } | { type: "run"; id: number; settings: Settings };
+export type Req =
+  | { type: "image"; rgba: Uint8ClampedArray; w: number; h: number }
+  | { type: "svg"; svg: SvgDrawing | null }
+  | { type: "run"; id: number; settings: Settings };
+
+let svg: SvgDrawing | null = null;
+
+
+/** One segment cut to a rectangle (Liang-Barsky), or null when it misses. */
+function clipSeg(x0: number, y0: number, x1: number, y1: number, r: { x0: number; y0: number; x1: number; y1: number }): [number, number, number, number] | null {
+  let t0 = 0, t1 = 1;
+  const dx = x1 - x0, dy = y1 - y0;
+  for (const [p, q] of [[-dx, x0 - r.x0], [dx, r.x1 - x0], [-dy, y0 - r.y0], [dy, r.y1 - y0]]) {
+    if (p === 0) { if (q < 0) return null; continue; }
+    const t = q / p;
+    if (p < 0) { if (t > t1) return null; if (t > t0) t0 = t; } else { if (t < t0) return null; if (t < t1) t1 = t; }
+  }
+  return [x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy];
+}
+
+/** The SVG's lines placed like an image (scale, move, turn, mirror), cut to the paper. */
+function svgLayers(s: Settings, place: Place, paper: { w: number; h: number }): PenLayer[] {
+  const d = svg!;
+  const kx = place.w / d.w, ky = place.h / d.h;
+  const a = (place.rot * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
+  const P = (u: number, v: number): [number, number] => {
+    let x = (u - d.w / 2) * kx;
+    const y = (d.h / 2 - v) * ky;
+    if (place.flip) x = -x;
+    return [place.cx + x * c - y * sn, place.cy + x * sn + y * c];
+  };
+  const R = { x0: 0, y0: 0, x1: paper.w, y1: paper.h };
+  return d.layers.map((l) => {
+    const pen = svgPen(s, l);
+    const items: Item[] = [];
+    if (pen.on) for (const it of l.items) {
+      if (it.kind === "rings") {
+        const [x, y] = P(it.cx, it.cy), r = it.r[0] * Math.sqrt(Math.abs(kx * ky));
+        if (x - r >= 0 && x + r <= paper.w && y - r >= 0 && y + r <= paper.h) { items.push({ kind: "rings", cx: x, cy: y, r: [r] }); continue; }
+        // runs off the paper: as a polyline, cut below
+        const q: number[] = [];
+        for (let k = 0; k <= 96; k++) q.push(x + r * Math.cos((k / 48) * Math.PI), y + r * Math.sin((k / 48) * Math.PI));
+        cutInto(q, R, items);
+        continue;
+      }
+      const q: number[] = [];
+      for (let k = 0; k < it.pts.length; k += 2) q.push(...P(it.pts[k], it.pts[k + 1]));
+      cutInto(q, R, items);
+    }
+    let out = joinLines(order(items, 0, 0), 0);
+    if (s.marks && out.length) out = [...marks(drawArea(s)), ...out];
+    return { name: l.name, color: pen.color, width: pen.width, items: out };
+  });
+}
+function cutInto(q: number[], R: { x0: number; y0: number; x1: number; y1: number }, items: Item[]) {
+  let cur: number[] = [];
+  const flush = () => { if (cur.length >= 4) items.push({ kind: "line", pts: cur }); cur = []; };
+  if (q.length === 2) { if (q[0] >= R.x0 && q[0] <= R.x1 && q[1] >= R.y0 && q[1] <= R.y1) items.push({ kind: "line", pts: q }); return; }
+  for (let k = 2; k < q.length; k += 2) {
+    const seg = clipSeg(q[k - 2], q[k - 1], q[k], q[k + 1], R);
+    if (!seg) { flush(); continue; }
+    if (!cur.length || Math.abs(cur[cur.length - 2] - seg[0]) > 1e-9 || Math.abs(cur[cur.length - 1] - seg[1]) > 1e-9) { flush(); cur.push(seg[0], seg[1]); }
+    cur.push(seg[2], seg[3]);
+    if (seg[2] !== q[k] || seg[3] !== q[k + 1]) flush();
+  }
+  flush();
+}
 
 self.onmessage = (e: MessageEvent<Req>) => {
   const msg = e.data;
+  if (msg.type === "svg") {
+    svg = msg.svg;
+    return;
+  }
   if (msg.type === "image") {
     img = { rgba: msg.rgba, w: msg.w, h: msg.h };
     channels.clear();
@@ -58,6 +129,11 @@ self.onmessage = (e: MessageEvent<Req>) => {
   const s = msg.settings;
   const t0 = performance.now();
   const { w, h } = paperSize(s);
+  if (svg && s.image.svgMode === "lines") {
+    const place = placeImage(s, svg.w, svg.h);
+    self.postMessage({ id: msg.id, drawing: { width: w, height: h, layers: svgLayers(s, place, { w, h }) }, place, ms: performance.now() - t0 });
+    return;
+  }
   const place = placeImage(s, img.w, img.h);
   const clip = drawArea(s);
   const layers: PenLayer[] = s.layers.map((l) => {

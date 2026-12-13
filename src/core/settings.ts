@@ -56,7 +56,11 @@ export interface Settings {
     flip: boolean;
     crop: { l: number; r: number; t: number; b: number }; // % cut from each side
     removeBg: boolean;
+    svgMode: "lines" | "picture"; // an SVG file: plot its own lines, or treat it as a picture
+    svgText: "outline" | "hatch" | "skip";
   };
+  /** Pens for an SVG drawn as lines, by the file's layer name. */
+  svgPens: Record<string, { on: boolean; color: string; width: number }>;
   layers: Layer[];
   active: number; // the layer being edited
   marks: boolean; // registration marks at the drawing area's corners, drawn first by every pen
@@ -117,7 +121,8 @@ export const DEFAULT_LAYER: Layer = {
 
 export const DEFAULTS: Settings = {
   paper: { preset: "A4", w: 210, h: 297, landscape: false, margin: 15 },
-  image: { scale: 100, dx: 0, dy: 0, rot: 0, flip: false, crop: { l: 0, r: 0, t: 0, b: 0 }, removeBg: false },
+  image: { scale: 100, dx: 0, dy: 0, rot: 0, flip: false, crop: { l: 0, r: 0, t: 0, b: 0 }, removeBg: false, svgMode: "lines", svgText: "outline" },
+  svgPens: {},
   layers: [DEFAULT_LAYER],
   active: 0,
   marks: false,
@@ -184,6 +189,7 @@ export function withDefaults(saved: any): Settings {
     const im = saved.image ?? {};
     layers = [{ ...saved, name: "Layer 1", tone: { brightness: im.brightness, contrast: im.contrast, gamma: im.gamma, invert: im.invert } }];
   }
+  s.svgPens = saved?.svgPens && typeof saved.svgPens === "object" ? saved.svgPens : {};
   s.layers = (layers.length ? layers : [DEFAULT_LAYER]).map(withLayerDefaults);
   s.active = Math.min(s.layers.length - 1, Math.max(0, Math.round(s.active) || 0));
   return s;
@@ -290,4 +296,10 @@ export function placementFor(s: Settings, target: Place, aspect: number): { scal
   const a = drawArea(s);
   const { w, h } = paperSize(s);
   return { scale: (target.w / Math.min(a.x1 - a.x0, (a.y1 - a.y0) * aspect)) * 100, dx: target.cx - w / 2, dy: target.cy - h / 2 };
+}
+
+/** Pen for an SVG layer: the user's, or by default on unless hidden in the file. */
+export function svgPen(s: Settings, l: { name: string; hidden: boolean }) {
+  // hidden in the file, or named as not for plotting (a background, say): off until ticked
+  return s.svgPens[l.name] ?? { on: !l.hidden && !/do not plot|don'?t plot|no ?plot|background/i.test(l.name), color: "#1d2a4d", width: 0.3 };
 }

@@ -1,5 +1,5 @@
 import "./style.css";
-import { DEFAULTS, DEFAULT_LAYER, PAPERS, STYLE_NAMES, cropPlace, drawArea, fitScale, fullPlace, paperSize, placeImage, placementFor, withDefaults, withLayerDefaults, type Crop, type Layer, type Settings, type StyleId } from "./core/settings";
+import { DEFAULTS, DEFAULT_LAYER, PAPERS, svgPen, STYLE_NAMES, cropPlace, drawArea, fitScale, fullPlace, paperSize, placeImage, placementFor, withDefaults, withLayerDefaults, type Crop, type Layer, type Settings, type StyleId } from "./core/settings";
 import { EXT, stats, writeFrame, writeGcode, writePenTest, writeSvg, timeline } from "./core/output";
 import { PRESETS } from "./core/presets";
 import { INFO } from "./info";
@@ -7,10 +7,13 @@ import type { Drawing, Place } from "./core/types";
 import { Preview, type Show } from "./preview";
 import { loadImage, loadPresets, loadSettings, savePresets, saveImage, saveSettings } from "./store";
 import { removeBackground } from "./ai";
+import { readSvg, type SvgDrawing } from "./svgin";
 import Gen from "./worker?worker";
 
 const S: Settings = loadSettings();
 const view = { upto: 1, travel: false, image: false };
+let svgSection = null as HTMLElement | null; // SVG as lines: its layers' pens
+let svgList = null as HTMLElement | null;
 const L = (): Layer => S.layers[S.active];
 
 // ---------- layout ----------
@@ -516,12 +519,28 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
 // ---------- panel: image ----------
 
 {
+  // SVG as lines: a pen per layer of the file
+  const b = section("SVG layers", "svgLayers");
+  svgSection = b.parentElement as HTMLElement;
+  svgList = document.createElement("div");
+  svgList.className = "layers";
+  b.append(svgList);
+}
+{
   const b = section("Image");
   const open = document.createElement("label");
   open.className = "open";
   open.innerHTML = `<input id="file" type="file" accept="image/*,.svg" hidden /><b>Open image…</b><span id="img-info">or drop one on the preview</span>`;
   b.append(open);
+  const svgAs = select(b, "SVG as", "image.svgMode", [["lines", "Its own lines (plot as is)"], ["picture", "A picture (use a style)"]]);
+  const svgTx = select(b, "SVG text", "image.svgText", [["outline", "Letter outlines"], ["hatch", "Filled letters"], ["skip", "Leave out"]]);
+  const svgReal = buttons(b, "", [["Real size", () => setRealSize(), "1 mm in the file = 1 mm on paper"]], "image.realSize");
+  updaters.push(() => {
+    svgAs.hidden = !svgData;
+    svgTx.hidden = svgReal.hidden = !linesMode();
+  });
   const bg = check(b, "Remove background", "image.removeBg");
+  updaters.push(() => { bg.hidden = linesMode(); });
   const bgStatus = document.createElement("span");
   bgStatus.className = "hint";
   bgStatus.id = "bg-status";
@@ -821,15 +840,99 @@ let imgH = 0;
 let preparedKey = "";
 let result: { drawing: Drawing; place: Place; ms: number } | null = null;
 
-const prepKey = () => JSON.stringify([S.image.crop, S.image.removeBg, srcName, srcBlob?.size]);
+const prepKey = () => JSON.stringify([S.image.crop, S.image.removeBg, srcName, srcBlob?.size, S.image.svgText]);
 
-async function openImage(src: Blob, name: string) {
+async function openImage(src: Blob, name: string, fresh = true) {
   srcBlob = src;
   srcName = name;
   mask = null;
   preparedKey = "";
+  svgFresh = fresh;
   await run();
 }
+
+// ---------- SVG as lines ----------
+
+let svgData: SvgDrawing | null = null;
+
+/** The SVG layers list: on/off, colour, pen width, per layer of the file. */
+function renderSvgLayers() {
+  if (!svgList) return;
+  svgList.innerHTML = "";
+  if (!svgData) return;
+  svgData.layers.forEach((l) => {
+    const pen = () => (S.svgPens[l.name] ??= { ...svgPen(S, l) });
+    const p = svgPen(S, l);
+    const r = document.createElement("div");
+    r.className = "svg-layer";
+    r.innerHTML = `<input type="checkbox" ${p.on ? "checked" : ""} title="Draw this layer"><input type="color" value="${p.color}" title="Pen colour"><b title="${esc(l.name)}">${esc(l.name)}${l.hidden ? ' <i>hidden in file</i>' : ""}</b><span class="num"><input type="number" min="0.05" max="10" step="0.05" value="${p.width}" title="Pen width"><em>mm</em></span>`;
+    const [on, col, wid] = r.querySelectorAll("input");
+    on.addEventListener("change", () => { pen().on = on.checked; changed(); });
+    col.addEventListener("input", () => { pen().color = col.value; changed(); });
+    wid.addEventListener("change", () => { pen().width = Math.max(0.05, +wid.value || 0.3); changed(false); });
+    svgList!.append(r);
+  });
+  const n = document.createElement("p");
+  n.className = "note";
+  n.textContent = `${svgData.layers.reduce((a, l) => a + l.items.length, 0).toLocaleString()} paths${svgData.texts ? `, ${svgData.texts} texts traced` : ""}. Each layer is one pen; the G-code stops (M0) between them.`;
+  svgList.append(n);
+  updaters.forEach((u) => u());
+}
+let svgFresh = false; // just opened: fit the paper to it
+let svgFor: Blob | null = null;
+let svgTextFor = "";
+
+/** Read an SVG's own lines (once per file and text setting) and hand them to the worker. */
+async function loadSvgLines(bmpW: number, bmpH: number) {
+  if (!srcBlob || !isSvg(srcBlob, srcName)) {
+    if (svgData) { svgData = null; worker.postMessage({ type: "svg", svg: null }); renderSvgLayers(); }
+    return;
+  }
+  if (svgFor === srcBlob && svgTextFor === S.image.svgText && svgData) return;
+  try {
+    svgData = await readSvg(await srcBlob.text(), S.image.svgText);
+  } catch (e) {
+    svgData = null;
+    $("img-info").textContent = `${srcName}: could not read its lines (${(e as Error).message})`;
+  }
+  svgFor = srcBlob;
+  svgTextFor = S.image.svgText;
+  worker.postMessage({ type: "svg", svg: svgData });
+  if (svgData && svgFresh) firstSvgFit(svgData);
+  svgFresh = false;
+  void bmpW; void bmpH;
+  renderSvgLayers();
+}
+
+/**
+ * A new SVG: if it is a known paper size, take that paper; then show it at real size
+ * when it fits, so a drawing made in mm comes out in mm.
+ */
+function firstSvgFit(d: SvgDrawing) {
+  const lo = Math.min(d.w, d.h), hi = Math.max(d.w, d.h);
+  const p = PAPERS.find((q) => Math.abs(q.w - lo) < 0.6 && Math.abs(q.h - hi) < 0.6);
+  if (p) {
+    S.paper.preset = p.id;
+    S.paper.w = p.w;
+    S.paper.h = p.h;
+    S.paper.landscape = d.w > d.h;
+  }
+  Object.assign(S.image, { rot: 0, flip: false, crop: { l: 0, r: 0, t: 0, b: 0 }, dx: 0, dy: 0, scale: 100 });
+  const { w, h } = paperSize(S);
+  if (d.w <= w + 0.01 && d.h <= h + 0.01) setRealSize();
+  saveSettings(S);
+  updaters.forEach((u) => u());
+}
+
+/** 1 mm in the file = 1 mm on paper (SVG as lines). */
+function setRealSize() {
+  if (!svgData) return;
+  const { w, h } = paperSize(S);
+  const cx = w / 2 + S.image.dx, cy = h / 2 + S.image.dy;
+  Object.assign(S.image, placementFor(S, { cx, cy, w: svgData.w, h: svgData.h, rot: 0, flip: false }, svgData.w / svgData.h));
+}
+
+const linesMode = () => !!svgData && S.image.svgMode === "lines";
 
 const isSvg = (b: Blob, name: string) => b.type === "image/svg+xml" || /\.svgz?$/i.test(name);
 
@@ -927,6 +1030,8 @@ async function prepare() {
   imgH = h;
   preparedKey = key;
   $("img-info").textContent = `${srcName} · ${bmp.width}×${bmp.height} px`;
+  await loadSvgLines(bmp.width, bmp.height);
+  if (svgData) $("img-info").textContent = `${srcName} · ${+svgData.w.toFixed(1)} × ${+svgData.h.toFixed(1)} mm, ${svgData.layers.length} layers`;
 }
 
 /** A test card for the first visit: a gradient strip, a lit sphere and a coloured square. */
@@ -1208,11 +1313,26 @@ $("dl-svg").addEventListener("click", () => {
   download(writeSvg(result.drawing), `${baseName()}.svg`, "image/svg+xml");
 });
 
+// In lines mode the style sections do nothing: show the SVG layers instead.
+{
+  const secs = Array.from(panel.querySelectorAll<HTMLElement>(":scope > details.sec"));
+  const byTitle = (t: string) => secs.find((d) => d.querySelector("summary span")?.firstChild?.textContent === t);
+  const styleSecs = ["Layers", "Style", "Tone", "Pen"].map(byTitle).filter(Boolean) as HTMLElement[];
+  updaters.push(() => {
+    const lines = linesMode();
+    for (const d of styleSecs) d.hidden = lines;
+    if (svgSection) svgSection.hidden = !lines;
+  });
+  // crop works on pictures only
+  const cropBits = Array.from(panel.querySelectorAll<HTMLElement>(".row, .note")).filter((r) => /^Crop/.test(r.querySelector("label")?.textContent ?? r.textContent ?? ""));
+  updaters.push(() => { for (const r of cropBits) r.hidden = linesMode(); });
+}
+
 // ---------- start ----------
 
 updaters.forEach((u) => u());
 loadImage().then(async (b) => {
-  if (b) await openImage(b, (b as File).name || "saved image");
+  if (b) await openImage(b, (b as File).name || "saved image", false);
   else await openImage(await sampleImage(), "Test card");
 });
 

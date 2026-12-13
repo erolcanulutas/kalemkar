@@ -34,6 +34,8 @@ pen (*kalem*); a *kalemkâr* is the artist who does it. Sister project of
 - [x] Flow lines (evenly spaced streamlines along the image's contours) and Ridges
       (rows lifted by darkness, hidden lines removed); time per pen in the G-code menu
 - [x] Truchet tiles, circle packing, and a text / signature layer
+- [x] **SVG as lines:** an SVG's own paths plotted as they are, at real size in mm, one pen
+      per Inkscape layer; text traced as outlines or filled; or an SVG used as a picture
 
 See [PLAN.md](PLAN.md) for the design.
 
