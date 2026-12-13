@@ -53,11 +53,22 @@ const panel = $("panel");
 const stage = $("stage");
 const preview = new Preview($<HTMLCanvasElement>("cv"), {
   move(dx, dy) {
+    if (movingText()) {
+      L().text.x += dx;
+      L().text.y += dy;
+      textSoon();
+      return;
+    }
     S.image.dx += dx;
     S.image.dy += dy;
     livePlace();
   },
   scale(f) {
+    if (movingText()) {
+      L().text.size = Math.min(500, Math.max(1, L().text.size * f));
+      textSoon();
+      return;
+    }
     S.image.scale = Math.min(1000, Math.max(5, S.image.scale * f));
     livePlace();
   },
@@ -72,6 +83,15 @@ const preview = new Preview($<HTMLCanvasElement>("cv"), {
     changed();
   },
 });
+/** With a Text layer selected, Move drags and the wheel sizes the text instead of the image. */
+const movingText = () => L().style === "text";
+/** Redraw soon while the text is dragged (numbers in the panel follow at once). */
+function textSoon() {
+  for (const k of ["x", "y", "size"] as const) L().text[k] = Math.round(L().text[k] * 10) / 10;
+  updaters.forEach((u) => u());
+  clearTimeout(regenTimer);
+  regenTimer = window.setTimeout(run, 40);
+}
 /** Move the image frame in the preview at once; the drawing follows when the worker is done. */
 function livePlace() {
   if (!imgW) return;
@@ -1136,3 +1156,10 @@ loadImage().then(async (b) => {
 
 // Dev only: a handle for the automated UI checks.
 if (import.meta.env.DEV) (window as any).__kk = { preview, S, place: () => result?.place };
+
+updaters.push(() => {
+  const b = $("v-move");
+  b.textContent = movingText() ? "Move text" : "Move image";
+  b.title = movingText() ? "Drag to move the text, wheel to size it (or hold Shift)" : "Drag to move the image, wheel to scale it (or hold Shift)";
+});
+updaters.forEach((u) => u());

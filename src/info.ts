@@ -96,7 +96,7 @@ export const INFO: Record<string, string> = {
   "text.text": "What to write: a title, a date, a signature. Use Enter for more lines. The image is not used by this layer.",
   "text.font": "Fonts come from your computer, so Handwriting looks different on each one. The outlines are traced from the letters; a single-line pen font is not used.",
   "text.size": "Font size in mm: capital letters are about 70 % of it.",
-  "text.x": "Centre of the text, from the centre of the paper. The text may go into the margin, but not off the paper.",
+  "text.x": "Centre of the text, from the centre of the paper. Easier: press Move text under the preview and drag it; the mouse wheel sizes it. The text may go into the margin, but not off the paper.",
   "text.fill": "Outlines: each letter drawn round its edge (hollow letters). Filled with lines: hatching inside the letters. Both: solid-looking letters with crisp edges.",
   "text.spacing": "Distance between the fill lines. Around the pen width makes the letters look solid.",
   "stipple.white": "Tones lighter than this (in % darkness) get no dots at all: clean paper.",
