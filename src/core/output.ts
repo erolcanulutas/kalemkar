@@ -192,14 +192,19 @@ export function writeGcode(d: Drawing, s: Settings, title: string, which?: numbe
     notes.unshift(`RESUMES at pen-down ${from + 1} of ${acc}: ${left} pen-downs left. Keep the paper and X0 Y0 exactly as before`);
   }
   layers.forEach((l, i) => notes.push(`Pen ${i + 1}: ${l.name}, ${l.color}, ${n(l.width)} mm, ${l.items.length} pen-downs`));
-  if (layers.length > 1 || resume) notes.push("Stops M0 before each new pen: change it, then Cycle Start");
+  // Layers drawn with the same pen (colour and width) as the one before need no stop.
+  const samePen = (a: PenLayer, b: PenLayer) => a.color.toLowerCase() === b.color.toLowerCase() && Math.abs(a.width - b.width) < 1e-6;
+  const pens = layers.filter((l, i) => i === 0 || !samePen(l, layers[i - 1])).length;
+  const stops = pens > 1 || resume;
+  if (stops) notes.push("Stops M0 before each new pen: change it, then Cycle Start");
   if (pauses.size) notes.push(`${pauses.size} M0 pauses to check the pen, then Cycle Start`);
   const w = new Writer(s, d, header(s, d, title, notes));
   let pauseNo = 0, idx = 0, started = false;
   layers.forEach((l, li) => {
     const b0 = base.get(l)!;
     if (b0 + l.items.length <= from) { idx += l.items.length; return; } // all drawn already
-    if (layers.length > 1 || resume) {
+    const prev = layers[li - 1];
+    if (stops && !(started && prev && samePen(l, prev))) {
       if (started) w.L.push(`G0 Z${n(m.zUp + 10)}`);
       w.L.push(`(Pen ${li + 1} of ${layers.length}: ${clean(l.name)}, ${l.color}, ${n(l.width)} mm. Fit it, Z0 at its tip, then Cycle Start)`);
       w.L.push("M0");

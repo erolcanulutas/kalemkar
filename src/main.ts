@@ -587,6 +587,7 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
     onSet: () => {
       const p = PAPERS.find((q) => q.id === S.paper.preset);
       if (p) { S.paper.w = p.w; S.paper.h = p.h; }
+      fitSvgToPaper();
     },
   });
   const toCustom = () => { S.paper.preset = "custom"; };
@@ -597,7 +598,7 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
   num(b, "Width", "paper.w", { min: 10, max: 5000, unit: "mm", onSet: matchPreset });
   num(b, "Height", "paper.h", { min: 10, max: 5000, unit: "mm", onSet: matchPreset });
   void toCustom;
-  select(b, "Orientation", "paper.landscape", [["false", "Portrait"], ["true", "Landscape"]]);
+  select(b, "Orientation", "paper.landscape", [["false", "Portrait"], ["true", "Landscape"]], { onSet: fitSvgToPaper });
   num(b, "Margin", "paper.margin", { min: 0, max: 500, unit: "mm" });
 }
 
@@ -932,6 +933,15 @@ function setRealSize() {
   Object.assign(S.image, placementFor(S, { cx, cy, w: svgData.w, h: svgData.h, rot: 0, flip: false }, svgData.w / svgData.h));
 }
 
+/** After a paper change: an SVG that no longer fits the drawing area is fitted to it. */
+function fitSvgToPaper() {
+  if (!svgData) return;
+  const p = placeImage(S, svgData.w, svgData.h), a = drawArea(S);
+  const r = (p.rot % 180) ? { w: p.h, h: p.w } : { w: p.w, h: p.h };
+  const over = p.cx - r.w / 2 < a.x0 - 0.01 || p.cx + r.w / 2 > a.x1 + 0.01 || p.cy - r.h / 2 < a.y0 - 0.01 || p.cy + r.h / 2 > a.y1 + 0.01;
+  if (over) Object.assign(S.image, { scale: 100, dx: 0, dy: 0 });
+}
+
 const linesMode = () => !!svgData && S.image.svgMode === "lines";
 
 const isSvg = (b: Blob, name: string) => b.type === "image/svg+xml" || /\.svgz?$/i.test(name);
@@ -1082,8 +1092,11 @@ stage.addEventListener("drop", async (e) => {
 
 // ---------- run & show ----------
 
+let fresh: Promise<void> = Promise.resolve();
+let freshDone = () => {};
 async function run() {
   if (!srcBlob) return;
+  fresh = new Promise((r) => (freshDone = r));
   $("busy").classList.add("on");
   if (prepKey() !== preparedKey) await prepare();
   worker.postMessage({ type: "run", id: ++runId, settings: structuredClone(S) });
@@ -1094,6 +1107,7 @@ worker.onmessage = (e) => {
   $("busy").classList.remove("on");
   result = e.data;
   drawPreview();
+  freshDone();
 };
 
 function showOpts(): Show {
@@ -1276,7 +1290,8 @@ function baseName() {
   return `${slug(srcName || "kalemkar")}-${paper}`;
 }
 const menu = $("gcode-menu");
-function gcodeFile(which?: number[], from = 0) {
+async function gcodeFile(which?: number[], from = 0) {
+  await fresh; // never write a drawing the settings have already moved on from
   if (!result) return;
   const d = result.drawing;
   const names = (which ?? d.layers.map((_, i) => i)).filter((i) => d.layers[i].items.length).map((i) => slug(d.layers[i].name));
