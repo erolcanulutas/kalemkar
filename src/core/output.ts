@@ -187,6 +187,7 @@ export function writeGcode(d: Drawing, s: Settings, title: string, which?: numbe
   from = Math.max(0, Math.min(acc, Math.round(from)));
   const resume = from > 0;
   const notes = [`${st.items} pen-downs, about ${Math.round(st.seconds / 60)} min`];
+  if (m.zDown > 0) notes.unshift(`WARNING: pen down Z${n(m.zDown)} is above Z0, the pen will not touch the paper`);
   if (resume) {
     const left = layers.reduce((a, l) => a + Math.max(0, Math.min(l.items.length, base.get(l)! + l.items.length - from)), 0);
     notes.unshift(`RESUMES at pen-down ${from + 1} of ${acc}: ${left} pen-downs left. Keep the paper and X0 Y0 exactly as before`);

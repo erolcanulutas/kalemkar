@@ -1145,6 +1145,7 @@ function renderStats() {
     warn.push(`The paper (${+w.toFixed(1)} × ${+h.toFixed(1)} mm) is bigger than the work area${fitsTurned ? ": turn it to the other orientation." : "."}`);
   }
   if (m.zUp <= m.zDown) warn.push("Pen up Z must be above pen down Z.");
+  if (m.zDown > 0) warn.push(`Pen down Z is ${m.zDown} mm: above the paper (Z0 = pen tip touching), so the pen will not draw. Use 0 or a little below, e.g. −0.5.`);
   if (m.zDown + 3 * m.testStep >= m.zUp) warn.push("The pen-pressure test's lightest line would be above Pen up Z: use a smaller test step.");
   S.layers.forEach((l) => {
     if (l.on && l.style === "halftone" && l.halftone.cell < l.pen.width * 2) warn.push(`${esc(l.name)}: cells under twice the pen width leave little room for tone.`);
