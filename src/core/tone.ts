@@ -83,15 +83,30 @@ export class Tone {
     return a * (1 - ty) + c * ty;
   }
 
+  /** Integral of darkness over [0,u) x [0,v) in px, exact for fractional u, v (bilinear in the table). */
+  private integral(u: number, v: number): number {
+    const W = this.w + 1, s = this.sum;
+    const x0 = Math.min(this.w - 1, Math.floor(u)), y0 = Math.min(this.h - 1, Math.floor(v));
+    const tx = u - x0, ty = v - y0;
+    const a = s[y0 * W + x0] * (1 - tx) + s[y0 * W + x0 + 1] * tx;
+    const b = s[(y0 + 1) * W + x0] * (1 - tx) + s[(y0 + 1) * W + x0 + 1] * tx;
+    return a * (1 - ty) + b * ty;
+  }
+
+  /**
+   * Mean over a box of half-side r mm round image px u,v. The box edges fall between pixels
+   * as they may (area-weighted), so the mean changes smoothly as the point moves: snapping
+   * them to whole pixels made outlines step at every pixel.
+   */
   private box(u: number, v: number, r: number): number {
     const ru = (r * this.w) / this.place.w, rv = (r * this.h) / this.place.h;
-    if (ru < 1 && rv < 1) return this.bilinear(u, v); // enlarged image: a box of whole pixels would show their steps
-    const x0 = Math.max(0, Math.floor(u - ru)), x1 = Math.min(this.w, Math.ceil(u + ru));
-    const y0 = Math.max(0, Math.floor(v - rv)), y1 = Math.min(this.h, Math.ceil(v + rv));
-    const n = (x1 - x0) * (y1 - y0);
-    if (n <= 1) return this.bilinear(u, v);
-    const W = this.w + 1, s = this.sum;
-    return (s[y1 * W + x1] - s[y0 * W + x1] - s[y1 * W + x0] + s[y0 * W + x0]) / n;
+    if (ru < 1 && rv < 1) return this.bilinear(u, v); // enlarged image: bilinear is already smooth
+    const u0 = Math.max(0, u - ru), u1 = Math.min(this.w, u + ru);
+    const v0 = Math.max(0, v - rv), v1 = Math.min(this.h, v + rv);
+    const area = (u1 - u0) * (v1 - v0);
+    if (area <= 1e-9) return this.bilinear(u, v);
+    const m = (this.integral(u1, v1) - this.integral(u0, v1) - this.integral(u1, v0) + this.integral(u0, v0)) / area;
+    return Math.min(1, Math.max(0, m)); // rounding can leave a hair below 0 in white areas
   }
 
   /** Darkness at a point, bilinear. 0 off the image or outside the clip. */

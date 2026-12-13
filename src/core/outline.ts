@@ -25,10 +25,39 @@ function sampleGrid(t: Tone, detail: number, smooth: number): Grid {
   const res = Math.max(detail, 0.05, Math.sqrt((W * H) / MAX_CELLS));
   const nx = Math.max(2, Math.ceil(W / res) + 1), ny = Math.max(2, Math.ceil(H / res) + 1);
   const v = new Float32Array(nx * ny);
-  const r = Math.max(smooth, res / 2);
+  // Each grid point takes the mean of its own cell (no aliasing), then a Gaussian blur.
   for (let j = 0; j < ny; j++)
-    for (let i = 0; i < nx; i++) v[j * nx + i] = t.avgClamped(b.x0 + i * res, b.y0 + j * res, r);
+    for (let i = 0; i < nx; i++) v[j * nx + i] = t.avgClamped(b.x0 + i * res, b.y0 + j * res, res / 2);
+  blur(v, nx, ny, smooth / res);
   return { nx, ny, x0: b.x0, y0: b.y0, res, v };
+}
+
+/** Separable Gaussian blur in place; sigma in grid cells. Edges repeat the border value. */
+function blur(v: Float32Array, nx: number, ny: number, sigma: number) {
+  if (sigma < 0.3) return;
+  const R = Math.ceil(sigma * 3);
+  const k = new Float32Array(2 * R + 1);
+  let sum = 0;
+  for (let i = -R; i <= R; i++) sum += k[i + R] = Math.exp(-(i * i) / (2 * sigma * sigma));
+  for (let i = 0; i < k.length; i++) k[i] /= sum;
+  const line = new Float32Array(Math.max(nx, ny));
+  for (let j = 0; j < ny; j++) {
+    const o = j * nx;
+    for (let i = 0; i < nx; i++) line[i] = v[o + i];
+    for (let i = 0; i < nx; i++) {
+      let a = 0;
+      for (let q = -R; q <= R; q++) a += k[q + R] * line[Math.min(nx - 1, Math.max(0, i + q))];
+      v[o + i] = a;
+    }
+  }
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < ny; j++) line[j] = v[j * nx + i];
+    for (let j = 0; j < ny; j++) {
+      let a = 0;
+      for (let q = -R; q <= R; q++) a += k[q + R] * line[Math.min(ny - 1, Math.max(0, j + q))];
+      v[j * nx + i] = a;
+    }
+  }
 }
 
 /** Cut polylines where they leave the image or the margins; drop short ones; simplify. */
@@ -148,7 +177,7 @@ function edges(t: Tone, s: Settings): Item[] {
   const p = s.outline;
   const fine = sampleGrid(t, p.detail, p.smooth);
   const { nx, ny, res, x0, y0 } = fine;
-  const coarse = sampleGrid(t, p.detail, Math.max(p.smooth, res / 2) * 2.5);
+  const coarse = sampleGrid(t, p.detail, Math.max(p.smooth, res / 2) * 1.6);
   const dog: Grid = { ...fine, v: new Float32Array(nx * ny) };
   for (let k = 0; k < dog.v.length; k++) dog.v[k] = fine.v[k] - coarse.v[k];
   // Tone change per mm on the fine grid.
