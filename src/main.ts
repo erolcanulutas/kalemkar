@@ -533,7 +533,7 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
   open.innerHTML = `<input id="file" type="file" accept="image/*,.svg" hidden /><b>Open image…</b><span id="img-info">or drop one on the preview</span>`;
   b.append(open);
   const svgAs = select(b, "SVG as", "image.svgMode", [["lines", "Its own lines (plot as is)"], ["picture", "A picture (use a style)"]]);
-  const svgTx = select(b, "SVG text", "image.svgText", [["outline", "Letter outlines"], ["hatch", "Filled letters"], ["skip", "Leave out"]]);
+  const svgTx = select(b, "SVG text", "image.svgLetters", [["stroke", "Letter strokes (one line)"], ["outline", "Letter outlines"], ["hatch", "Filled letters"], ["skip", "Leave out"]]);
   const svgReal = buttons(b, "", [["Real size", () => setRealSize(), "1 mm in the file = 1 mm on paper"]], "image.realSize");
   updaters.push(() => {
     svgAs.hidden = !svgData;
@@ -840,7 +840,7 @@ let imgH = 0;
 let preparedKey = "";
 let result: { drawing: Drawing; place: Place; ms: number } | null = null;
 
-const prepKey = () => JSON.stringify([S.image.crop, S.image.removeBg, srcName, srcBlob?.size, S.image.svgText]);
+const prepKey = () => JSON.stringify([S.image.crop, S.image.removeBg, srcName, srcBlob?.size, S.image.svgLetters]);
 
 async function openImage(src: Blob, name: string, fresh = true) {
   srcBlob = src;
@@ -888,15 +888,15 @@ async function loadSvgLines(bmpW: number, bmpH: number) {
     if (svgData) { svgData = null; worker.postMessage({ type: "svg", svg: null }); renderSvgLayers(); }
     return;
   }
-  if (svgFor === srcBlob && svgTextFor === S.image.svgText && svgData) return;
+  if (svgFor === srcBlob && svgTextFor === S.image.svgLetters && svgData) return;
   try {
-    svgData = await readSvg(await srcBlob.text(), S.image.svgText);
+    svgData = await readSvg(await srcBlob.text(), S.image.svgLetters);
   } catch (e) {
     svgData = null;
     $("img-info").textContent = `${srcName}: could not read its lines (${(e as Error).message})`;
   }
   svgFor = srcBlob;
-  svgTextFor = S.image.svgText;
+  svgTextFor = S.image.svgLetters;
   worker.postMessage({ type: "svg", svg: svgData });
   if (svgData && svgFresh) firstSvgFit(svgData);
   svgFresh = false;

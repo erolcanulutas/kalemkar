@@ -10,10 +10,14 @@ import type { Item, Rect } from "./types";
 export function joinLines(items: Item[], gap: number): Item[] {
   const out: Item[] = [];
   const seen = new Set<string>();
+  // the whole line, either way round: only a true repeat is dropped (mirrored halves that
+  // share their ends are not repeats)
   const key = (p: number[]) => {
     const r = (v: number) => Math.round(v * 20); // 0.05 mm
-    const a = `${r(p[0])},${r(p[1])}`, b = `${r(p[p.length - 2])},${r(p[p.length - 1])}`;
-    return `${p.length}|${a < b ? a + b : b + a}`;
+    let f = "", b = "";
+    for (let i = 0; i < p.length; i += 2) f += `${r(p[i])},${r(p[i + 1])};`;
+    for (let i = p.length - 2; i >= 0; i -= 2) b += `${r(p[i])},${r(p[i + 1])};`;
+    return f < b ? f : b;
   };
   let cur: number[] | null = null;
   for (const it of items) {

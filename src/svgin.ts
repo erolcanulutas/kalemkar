@@ -8,6 +8,7 @@
 import type { Item } from "./core/types";
 import { contours, type Grid } from "./core/outline";
 import { simplify } from "./core/simplify";
+import { skeletonPaths } from "./core/skeleton";
 
 export interface SvgLayer {
   name: string;
@@ -153,7 +154,7 @@ const pts = (el: Element, a: string) => (el.getAttribute(a) ?? "").trim().split(
 const len = (el: Element, a: string) => parseFloat(el.getAttribute(a) ?? "0") || 0;
 
 /** Rasterise one <text> and trace it; returns polylines in the text's own user units. */
-async function traceText(t: SVGTextElement, fill: "outline" | "hatch", unitsPerMm: number): Promise<number[][]> {
+async function traceText(t: SVGTextElement, fill: "stroke" | "outline" | "hatch", unitsPerMm: number): Promise<number[][]> {
   let bb: DOMRect;
   try { bb = t.getBBox(); } catch { return []; }
   if (!bb.width || !bb.height) return [];
@@ -181,6 +182,7 @@ async function traceText(t: SVGTextElement, fill: "outline" | "hatch", unitsPerM
     c.drawImage(img, 0, 0, W, H);
     const a = c.getImageData(0, 0, W, H).data, v = new Float32Array(W * H);
     for (let q = 0; q < W * H; q++) v[q] = a[q * 4 + 3] / 255;
+    if (fill === "stroke") return skeletonPaths(v, W, H).map((p) => p.map((c, i) => (i % 2 ? y0 : x0) + c / k));
     const g: Grid = { nx: W, ny: H, x0, y0, res: 1 / k, v };
     if (fill === "outline") return contours(g, 0.5);
     // fill: horizontal lines 0.3 mm apart, plus the outline for crisp edges
@@ -203,7 +205,7 @@ async function traceText(t: SVGTextElement, fill: "outline" | "hatch", unitsPerM
 }
 
 /** Reads an SVG file's shapes as pen paths in mm. Text: "outline" | "hatch" | "skip". */
-export async function readSvg(text: string, textMode: "outline" | "hatch" | "skip" = "outline"): Promise<SvgDrawing> {
+export async function readSvg(text: string, textMode: "stroke" | "outline" | "hatch" | "skip" = "stroke"): Promise<SvgDrawing> {
   const doc = new DOMParser().parseFromString(text, "image/svg+xml");
   const root = doc.documentElement as unknown as SVGSVGElement;
   if (root.nodeName.toLowerCase() !== "svg") throw new Error("not an SVG file");
@@ -277,6 +279,7 @@ export async function readSvg(text: string, textMode: "outline" | "hatch" | "ski
         return o;
       };
       const add = (q: number[]) => {
+        if (q.length === 2) { L.items.push({ kind: "line", pts: map(q) }); return; } // a dot (the point of an i)
         if (q.length < 4) return;
         const p = simplify(map(q), 0.01);
         if (p.length >= 4) L.items.push({ kind: "line", pts: p });

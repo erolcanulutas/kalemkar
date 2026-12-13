@@ -57,7 +57,7 @@ export interface Settings {
     crop: { l: number; r: number; t: number; b: number }; // % cut from each side
     removeBg: boolean;
     svgMode: "lines" | "picture"; // an SVG file: plot its own lines, or treat it as a picture
-    svgText: "outline" | "hatch" | "skip";
+    svgLetters: "stroke" | "outline" | "hatch" | "skip"; // text in an SVG drawn as lines
   };
   /** Pens for an SVG drawn as lines, by the file's layer name. */
   svgPens: Record<string, { on: boolean; color: string; width: number }>;
@@ -121,7 +121,7 @@ export const DEFAULT_LAYER: Layer = {
 
 export const DEFAULTS: Settings = {
   paper: { preset: "A4", w: 210, h: 297, landscape: false, margin: 15 },
-  image: { scale: 100, dx: 0, dy: 0, rot: 0, flip: false, crop: { l: 0, r: 0, t: 0, b: 0 }, removeBg: false, svgMode: "lines", svgText: "outline" },
+  image: { scale: 100, dx: 0, dy: 0, rot: 0, flip: false, crop: { l: 0, r: 0, t: 0, b: 0 }, removeBg: false, svgMode: "lines", svgLetters: "stroke" },
   svgPens: {},
   layers: [DEFAULT_LAYER],
   active: 0,

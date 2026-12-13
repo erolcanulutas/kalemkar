@@ -100,7 +100,7 @@ export const INFO: Record<string, string> = {
   "text.fill": "Outlines: each letter drawn round its edge (hollow letters). Filled with lines: hatching inside the letters. Both: solid-looking letters with crisp edges.",
   "text.spacing": "Distance between the fill lines. Around the pen width makes the letters look solid.",
   "image.svgMode": "Its own lines: the file's paths are drawn exactly as they are, at their size in mm, one pen per layer: right for line drawings, blueprints and logos. A picture: the SVG is turned into pixels and drawn with a style, like a photo.",
-  "image.svgText": "Plotters cannot write text by themselves: the letters are traced from how your browser shows them. Outlines: hollow letters. Filled: lines inside too, for small text. Or leave the text out.",
+  "image.svgLetters": "Plotters cannot write text by themselves: the letters are traced from how your browser shows them. Strokes: one line along the middle of each letter, like handwriting with the pen: clean and fast, best for small text. Outlines: hollow letters. Filled: lines inside too. Or leave the text out.",
   "image.realSize": "Puts the SVG at its own size: 1 mm in the file is 1 mm on paper. Done for you when a new SVG fits the paper; an SVG the size of a paper preset also picks that paper.",
   svgLayers: "One pen per layer of the SVG file (Inkscape layers, or its top-level groups). Untick a layer to leave it out; layers hidden in the file start unticked. Thin details often look best with a finer pen.",
   "stipple.white": "Tones lighter than this (in % darkness) get no dots at all: clean paper.",
