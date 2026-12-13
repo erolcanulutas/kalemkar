@@ -3,6 +3,7 @@
 // wheel scales it.
 
 import type { Drawing, Place } from "./core/types";
+import type { Crop } from "./core/settings";
 
 export interface Show {
   upto: number; // 0..1 of all items, in drawing order (layer after layer)
@@ -15,7 +16,18 @@ export interface MoveHooks {
   move(dxMm: number, dyMm: number): void;
   scale(factor: number): void;
   done(): void;
+  crop(c: Crop): void; // while dragging a crop edge
+  cropDone(c: Crop): void;
 }
+
+/** Crop mode: the whole image where it lies, and the crop being edited. */
+export interface CropState {
+  full: Place;
+  img: CanvasImageSource;
+  c: Crop;
+}
+
+type Grip = { l?: boolean; r?: boolean; t?: boolean; b?: boolean; move?: boolean };
 
 export class Preview {
   private ctx: CanvasRenderingContext2D;
@@ -35,6 +47,7 @@ export class Preview {
   private by = 0;
   moveMode = false;
   marker = false; // show where the pen is (during the animation)
+  cropState: CropState | null = null;
 
   constructor(private canvas: HTMLCanvasElement, private hooks: MoveHooks) {
     this.ctx = canvas.getContext("2d")!;
@@ -57,11 +70,29 @@ export class Preview {
       this.render();
     }, { passive: false });
     let drag: { x: number; y: number; image: boolean } | null = null;
+    let crop: { grip: Grip; u: number; v: number; c0: Crop } | null = null;
     canvas.addEventListener("pointerdown", (e) => {
-      drag = { x: e.clientX, y: e.clientY, image: this.moveMode || e.shiftKey };
       canvas.setPointerCapture(e.pointerId);
+      if (this.cropState) {
+        const grip = this.grip(e.clientX, e.clientY);
+        if (grip) {
+          const [u, v] = this.toUV(e.clientX, e.clientY);
+          crop = { grip, u, v, c0: { ...this.cropState.c } };
+          return;
+        }
+      }
+      drag = { x: e.clientX, y: e.clientY, image: this.moveMode || e.shiftKey };
     });
     canvas.addEventListener("pointermove", (e) => {
+      if (this.cropState && !drag) {
+        if (crop) {
+          const [u, v] = this.toUV(e.clientX, e.clientY);
+          this.cropState.c = dragCrop(crop.c0, crop.grip, (u - crop.u) * 100, (v - crop.v) * 100);
+          this.hooks.crop(this.cropState.c);
+          this.render();
+        } else canvas.style.cursor = cursorFor(this.grip(e.clientX, e.clientY));
+        return;
+      }
       if (!drag) return;
       const dx = (e.clientX - drag.x) * devicePixelRatio, dy = (e.clientY - drag.y) * devicePixelRatio;
       drag.x = e.clientX;
@@ -74,10 +105,45 @@ export class Preview {
       }
     });
     canvas.addEventListener("pointerup", () => {
+      if (crop && this.cropState) this.hooks.cropDone(this.cropState.c);
+      crop = null;
       if (drag?.image) this.hooks.done();
       drag = null;
     });
     canvas.addEventListener("dblclick", () => this.fit());
+  }
+
+  /** Screen point -> the whole image's own 0..1 coordinates (u right, v down). */
+  private toUV(clientX: number, clientY: number): [number, number] {
+    const f = this.cropState!.full, r = this.canvas.getBoundingClientRect();
+    const sx = (clientX - r.left) * devicePixelRatio, sy = (clientY - r.top) * devicePixelRatio;
+    const x = (sx - this.ox) / this.s, y = this.drawing!.height - (sy - this.oy) / this.s;
+    const a = (f.rot * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
+    const dx = x - f.cx, dy = y - f.cy;
+    let lx = dx * c + dy * sn;
+    const ly = -dx * sn + dy * c;
+    if (f.flip) lx = -lx;
+    return [lx / f.w + 0.5, 0.5 - ly / f.h];
+  }
+
+  /** Which crop edges (or the whole crop) the pointer would drag, if any. */
+  private grip(clientX: number, clientY: number): Grip | null {
+    if (!this.cropState || !this.drawing) return null;
+    const { full: f, c } = this.cropState;
+    const [u, v] = this.toUV(clientX, clientY);
+    const tu = (9 * devicePixelRatio) / (f.w * this.s), tv = (9 * devicePixelRatio) / (f.h * this.s);
+    const u0 = c.l / 100, u1 = 1 - c.r / 100, v0 = c.t / 100, v1 = 1 - c.b / 100;
+    const inU = u > u0 - tu && u < u1 + tu, inV = v > v0 - tv && v < v1 + tv;
+    const g: Grip = {
+      l: inV && Math.abs(u - u0) < tu,
+      r: inV && Math.abs(u - u1) < tu,
+      t: inU && Math.abs(v - v0) < tv,
+      b: inU && Math.abs(v - v1) < tv,
+    };
+    if (g.l && g.r) g.r = false;
+    if (g.t && g.b) g.b = false;
+    if (g.l || g.r || g.t || g.b) return g;
+    return u > u0 && u < u1 && v > v0 && v < v1 ? { move: true } : null;
   }
 
   set(drawing: Drawing, place: Place, img: CanvasImageSource | null, show: Show) {
@@ -166,6 +232,50 @@ export class Preview {
     this.built = want;
   }
 
+  /** Crop mode: the whole image, the part cut off darkened, the crop frame and its grips. */
+  private drawCrop(H: number) {
+    const c = this.ctx, s = this.s, dpr = devicePixelRatio;
+    const { full: f, img, c: cr } = this.cropState!;
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.translate(this.ox + f.cx * s, this.oy + (H - f.cy) * s);
+    c.rotate((-f.rot * Math.PI) / 180);
+    if (f.flip) c.scale(-1, 1);
+    const W = f.w * s, Hh = f.h * s, x0 = -W / 2, y0 = -Hh / 2;
+    c.globalAlpha = 0.9;
+    c.drawImage(img, x0, y0, W, Hh);
+    c.globalAlpha = 1;
+    const cx0 = x0 + (W * cr.l) / 100, cx1 = x0 + W * (1 - cr.r / 100);
+    const cy0 = y0 + (Hh * cr.t) / 100, cy1 = y0 + Hh * (1 - cr.b / 100);
+    c.beginPath();
+    c.rect(x0, y0, W, Hh);
+    c.rect(cx0, cy0, cx1 - cx0, cy1 - cy0);
+    c.fillStyle = "rgba(25,20,15,.62)";
+    c.fill("evenodd");
+    c.strokeStyle = "#fff";
+    c.lineWidth = 1.5 * dpr;
+    c.strokeRect(cx0, cy0, cx1 - cx0, cy1 - cy0);
+    // thirds, as in photo editors
+    c.strokeStyle = "rgba(255,255,255,.35)";
+    c.lineWidth = dpr;
+    c.beginPath();
+    for (const k of [1 / 3, 2 / 3]) {
+      c.moveTo(cx0 + (cx1 - cx0) * k, cy0); c.lineTo(cx0 + (cx1 - cx0) * k, cy1);
+      c.moveTo(cx0, cy0 + (cy1 - cy0) * k); c.lineTo(cx1, cy0 + (cy1 - cy0) * k);
+    }
+    c.stroke();
+    const g = 7 * dpr;
+    c.fillStyle = "#fff";
+    c.strokeStyle = "#27346b";
+    for (const x of [cx0, (cx0 + cx1) / 2, cx1])
+      for (const y of [cy0, (cy0 + cy1) / 2, cy1]) {
+        if (x === (cx0 + cx1) / 2 && y === (cy0 + cy1) / 2) continue;
+        c.fillRect(x - g / 2, y - g / 2, g, g);
+        c.strokeRect(x - g / 2, y - g / 2, g, g);
+      }
+    c.restore();
+  }
+
   /** Where the pen is now (paper mm), for the animation's marker. */
   penAt(): [number, number] {
     return [this.bx, this.by];
@@ -221,6 +331,7 @@ export class Preview {
       c.stroke(this.ink[li]);
       c.fill(this.dots[li]);
     });
+    if (this.cropState) this.drawCrop(H);
     if (this.marker) {
       c.beginPath();
       c.arc(this.bx, this.by, 6 / s, 0, 2 * Math.PI);
@@ -235,4 +346,27 @@ export class Preview {
     }
     c.setTransform(1, 0, 0, 1, 0, 0);
   }
+}
+
+/** The crop after dragging `grip` by du, dv (% of the whole image). At least 5 % stays. */
+function dragCrop(c0: Crop, g: Grip, du: number, dv: number): Crop {
+  const c = { ...c0 };
+  const lim = (v: number, max: number) => Math.min(max, Math.max(0, v));
+  if (g.move) {
+    const mu = Math.min(Math.max(du, -c0.l), c0.r), mv = Math.min(Math.max(dv, -c0.t), c0.b);
+    c.l = c0.l + mu; c.r = c0.r - mu; c.t = c0.t + mv; c.b = c0.b - mv;
+  }
+  if (g.l) c.l = lim(c0.l + du, 95 - c0.r);
+  if (g.r) c.r = lim(c0.r - du, 95 - c0.l);
+  if (g.t) c.t = lim(c0.t + dv, 95 - c0.b);
+  if (g.b) c.b = lim(c0.b - dv, 95 - c0.t);
+  for (const k of ["l", "r", "t", "b"] as const) c[k] = Math.round(c[k] * 10) / 10;
+  return c;
+}
+
+function cursorFor(g: Grip | null): string {
+  if (!g) return "grab";
+  if (g.move) return "move";
+  if ((g.l || g.r) && (g.t || g.b)) return (g.l && g.t) || (g.r && g.b) ? "nwse-resize" : "nesw-resize";
+  return g.l || g.r ? "ew-resize" : "ns-resize";
 }

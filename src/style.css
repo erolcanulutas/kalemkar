@@ -434,5 +434,10 @@ input.text {
   cursor: pointer;
   visibility: hidden;
 }
-.reset.on { visibility: visible; }
-.reset:hover { color: var(--indigo); background: var(--indigo-soft); }
+.reset { visibility: visible; }
+.reset:disabled { opacity: 0.22; cursor: default; }
+.reset.on { color: var(--indigo); }
+.reset.on:hover { background: var(--indigo-soft); }
+
+.lbl label { cursor: pointer; }
+.stage.cropping canvas { cursor: grab; }

@@ -1,5 +1,5 @@
 import "./style.css";
-import { DEFAULTS, DEFAULT_LAYER, PAPERS, drawArea, fitScale, paperSize, placeImage, withDefaults, withLayerDefaults, type Layer, type Settings, type StyleId } from "./core/settings";
+import { DEFAULTS, DEFAULT_LAYER, PAPERS, STYLE_NAMES, cropPlace, drawArea, fitScale, fullPlace, paperSize, placeImage, placementFor, withDefaults, withLayerDefaults, type Crop, type Layer, type Settings, type StyleId } from "./core/settings";
 import { EXT, stats, writeFrame, writeGcode, writePenTest, writeSvg } from "./core/output";
 import { PRESETS } from "./core/presets";
 import { INFO } from "./info";
@@ -41,6 +41,7 @@ app.innerHTML = `
       <label class="chk"><input type="checkbox" id="v-image" /> Image</label>
       <label class="chk"><input type="checkbox" id="v-travel" /> Pen-up moves</label>
       <button class="btn small" id="v-move" title="Drag to move the image, wheel to scale it (or hold Shift)">Move image</button>
+      <button class="btn small" id="v-crop" title="Drag the edges, corners or the middle of the frame to crop">Crop</button>
       <button class="btn small" id="v-fit">Fit</button>
     </div>
   </section>
@@ -60,6 +61,13 @@ const preview = new Preview($<HTMLCanvasElement>("cv"), {
     livePlace();
   },
   done() {
+    changed();
+  },
+  crop() {
+    // the frame follows the pointer in the preview; settings change when the drag ends
+  },
+  cropDone(c) {
+    setCrop(c, S.image.crop);
     changed();
   },
 });
@@ -93,7 +101,7 @@ function set(path: string, v: any) {
 function defaultOf(path: string): any {
   return path.startsWith("L.") ? walk(DEFAULT_LAYER, path.slice(2)) : walk(DEFAULTS, path);
 }
-const infoKey = (path: string) => (path.startsWith("L.") ? path.slice(2) : path);
+const infoKey = (path: string) => (path.startsWith("image.crop.") ? "crop" : path.startsWith("L.") ? path.slice(2) : path);
 
 function changed(regen = true) {
   saveSettings(S);
@@ -183,21 +191,35 @@ function resetButton(path: string, after?: () => void): HTMLElement {
   updaters.push(() => {
     const differs = JSON.stringify(get(path)) !== JSON.stringify(def());
     b.classList.toggle("on", differs);
-    b.tabIndex = differs ? 0 : -1;
-    b.title = `Back to the default: ${show(def())}`;
+    b.disabled = !differs;
+    b.title = differs ? `Back to the default: ${show(def())}` : "At its default";
   });
   return b;
 }
 /** Paths whose change needs no new drawing (machine settings, pen colour). */
 const NO_REGEN = new Set<string>();
 
+let uid = 0;
+/**
+ * One setting: label (tied to its own input only, so clicks elsewhere on the row do
+ * nothing), the ⓘ beside it, the input, and the ↺ at the end.
+ */
 function row(parent: HTMLElement, label: string, input: HTMLElement, hint = "", info = "", reset = "", after?: () => void): HTMLElement {
-  const r = document.createElement("label");
+  const r = document.createElement("div");
   r.className = "row";
-  r.innerHTML = `<span class="lbl">${label}</span>`;
+  const lw = document.createElement("span");
+  lw.className = "lbl";
+  const lab = document.createElement("label");
+  lab.textContent = label;
+  const target = input.matches("input, select") ? input : input.querySelector<HTMLElement>("input, select");
+  if (target && label) {
+    if (!target.id) target.id = `f${++uid}`;
+    lab.htmlFor = target.id;
+  }
+  lw.append(lab);
   const ib = infoButton(info);
-  if (ib) r.querySelector(".lbl")!.append(ib);
-  r.append(input);
+  if (ib) lw.append(ib);
+  r.append(lw, input);
   if (reset) r.append(resetButton(reset, after));
   if (hint) {
     const h = document.createElement("span");
@@ -320,7 +342,7 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
   const fill = () => {
     const mine = loadPresets();
     sel.innerHTML =
-      `<option value="">Start from a preset…</option><optgroup label="Built-in">${PRESETS.map((p) => `<option value="b:${p.id}">${esc(p.name)}</option>`).join("")}</optgroup>` +
+      `<option value="">Start from a preset…</option><option value="one">One layer (start over)</option><optgroup label="Built-in">${PRESETS.map((p) => `<option value="b:${p.id}">${esc(p.name)}</option>`).join("")}</optgroup>` +
       (mine.length ? `<optgroup label="Saved">${mine.map((p, i) => `<option value="u:${i}">${esc(p.name)}</option>`).join("")}</optgroup>` : "");
   };
   fill();
@@ -328,6 +350,7 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
     const v = sel.value;
     sel.value = "";
     let layers: Layer[] | undefined;
+    if (v === "one") layers = [structuredClone(DEFAULT_LAYER)];
     if (v.startsWith("b:")) layers = PRESETS.find((p) => p.id === v.slice(2))?.layers();
     if (v.startsWith("u:")) layers = structuredClone(loadPresets()[+v.slice(2)]?.layers);
     if (!layers) return;
@@ -407,20 +430,44 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
     });
   };
   updaters.push(renderList);
-  buttons(b, "", [
+  const layerBtns = buttons(b, "", [
     ["+ Add layer", () => {
       const copy = structuredClone(L());
       copy.name = `Layer ${S.layers.length + 1}`;
+      copy.auto = false;
       S.layers.splice(S.active + 1, 0, copy);
       S.active++;
     }, "a copy of the selected layer, below it"],
+    ["Keep only this one", () => {
+      if (!confirm(`Delete every layer except “${L().name}”?`)) return;
+      S.layers = [L()];
+      S.active = 0;
+    }, "drop the other layers: back to one pen"],
   ]);
+  const keepOnly = layerBtns.querySelectorAll("button")[1];
+  updaters.push(() => { keepOnly.hidden = S.layers.length < 2; });
   const nameIn = document.createElement("input");
   nameIn.type = "text";
   nameIn.className = "text";
-  nameIn.addEventListener("change", () => { L().name = nameIn.value.trim() || `Layer ${S.active + 1}`; changed(false); });
+  nameIn.addEventListener("change", () => {
+    const v = nameIn.value.trim();
+    L().auto = !v;
+    L().name = v || STYLE_NAMES[L().style];
+    changed(false);
+  });
   updaters.push(() => { if (document.activeElement !== nameIn) nameIn.value = L().name; });
-  row(b, "Name", nameIn);
+  const nameRow = row(b, "Name", nameIn, "", "layerName");
+  const nameReset = document.createElement("button");
+  nameReset.type = "button";
+  nameReset.className = "reset";
+  nameReset.textContent = "↺";
+  nameReset.addEventListener("click", () => { L().auto = true; L().name = STYLE_NAMES[L().style]; changed(false); });
+  updaters.push(() => {
+    nameReset.classList.toggle("on", !L().auto);
+    nameReset.disabled = L().auto;
+    nameReset.title = L().auto ? "The name follows the style" : "Let the name follow the style again";
+  });
+  nameRow.append(nameReset);
 }
 
 // ---------- panel: image ----------
@@ -451,30 +498,21 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
     ["0°", () => { S.image.rot = 0; }],
   ]);
   check(b, "Mirror", "image.flip");
-  const crop = document.createElement("div");
-  crop.className = "crop";
-  for (const [k, name] of [["l", "Left"], ["r", "Right"], ["t", "Top"], ["b", "Bottom"]] as const) {
-    const i = document.createElement("input");
-    i.type = "number";
-    i.min = "0";
-    i.max = "95";
-    i.step = "1";
-    i.title = `${name}: % cut off`;
-    i.addEventListener("change", () => {
-      const v = Math.min(95, Math.max(0, parseFloat(i.value) || 0));
-      S.image.crop[k] = v;
-      const c = S.image.crop;
-      if (c.l + c.r > 95) c[k === "l" ? "r" : k === "r" ? "l" : k] = Math.max(0, 95 - v);
-      if (c.t + c.b > 95) c[k === "t" ? "b" : k === "b" ? "t" : k] = Math.max(0, 95 - v);
-      changed();
+  const cropHint = document.createElement("p");
+  cropHint.className = "note";
+  cropHint.textContent = "Crop: drag the frame with Crop under the preview, or type % per side.";
+  b.append(cropHint);
+  for (const [k, name] of [["l", "Crop left"], ["r", "Crop right"], ["t", "Crop top"], ["b", "Crop bottom"]] as const) {
+    const other = { l: "r", r: "l", t: "b", b: "t" } as const;
+    num(b, name, `image.crop.${k}`, {
+      min: 0, max: 95, step: 1, unit: "%",
+      onSet: () => {
+        const c = { ...S.image.crop };
+        c[other[k]] = Math.min(c[other[k]], 95 - c[k]);
+        setCrop(c, cropShown);
+      },
     });
-    updaters.push(() => { if (document.activeElement !== i) i.value = String(S.image.crop[k]); });
-    const w = document.createElement("label");
-    w.innerHTML = `<em>${name}</em>`;
-    w.append(i);
-    crop.append(w);
   }
-  row(b, "Crop %", crop, "", "crop", "image.crop");
 }
 
 // ---------- panel: paper ----------
@@ -490,8 +528,13 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
     },
   });
   const toCustom = () => { S.paper.preset = "custom"; };
-  num(b, "Width", "paper.w", { min: 10, max: 5000, unit: "mm", onSet: toCustom, noReset: true });
-  num(b, "Height", "paper.h", { min: 10, max: 5000, unit: "mm", onSet: toCustom, noReset: true });
+  const matchPreset = () => {
+    const p = PAPERS.find((q) => Math.abs(q.w - Math.min(S.paper.w, S.paper.h)) < 0.05 && Math.abs(q.h - Math.max(S.paper.w, S.paper.h)) < 0.05);
+    S.paper.preset = p ? p.id : "custom";
+  };
+  num(b, "Width", "paper.w", { min: 10, max: 5000, unit: "mm", onSet: matchPreset });
+  num(b, "Height", "paper.h", { min: 10, max: 5000, unit: "mm", onSet: matchPreset });
+  void toCustom;
   select(b, "Orientation", "paper.landscape", [["false", "Portrait"], ["true", "Landscape"]]);
   num(b, "Margin", "paper.margin", { min: 0, max: 500, unit: "mm" });
 }
@@ -510,7 +553,11 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
     const btn = document.createElement("button");
     btn.className = "style-btn";
     btn.innerHTML = `<i class="ico ico-${id}"></i><b>${name}</b><span>${desc}</span>`;
-    btn.addEventListener("click", () => { L().style = id; changed(); });
+    btn.addEventListener("click", () => {
+      L().style = id;
+      if (L().auto) L().name = STYLE_NAMES[id]; // the layer list shows the new style by name too
+      changed();
+    });
     updaters.push(() => btn.classList.toggle("on", L().style === id));
     pick.append(btn);
   }
@@ -663,6 +710,11 @@ let srcBlob: Blob | null = null; // the image as opened
 let srcName = "";
 let mask: { for: Blob; bmp: ImageBitmap } | null = null; // background-removal mask of srcBlob
 let imgBitmap: HTMLCanvasElement | null = null; // the image as drawn from: cropped, background removed
+let srcBmp: ImageBitmap | null = null; // the whole image, for crop mode
+let srcW = 1;
+let srcH = 1;
+let cropShown: Crop = { ...S.image.crop }; // the crop the panel showed last: the one before an edit
+updaters.push(() => (cropShown = { ...S.image.crop }));
 let imgW = 0;
 let imgH = 0;
 let preparedKey = "";
@@ -683,6 +735,9 @@ async function prepare() {
   if (!srcBlob) return;
   const key = prepKey();
   const bmp = await createImageBitmap(srcBlob);
+  srcBmp = bmp;
+  srcW = bmp.width;
+  srcH = bmp.height;
   const c0 = S.image.crop;
   const sx = (bmp.width * c0.l) / 100, sy = (bmp.height * c0.t) / 100;
   const sw = Math.max(1, bmp.width * (1 - (c0.l + c0.r) / 100)), sh = Math.max(1, bmp.height * (1 - (c0.t + c0.b) / 100));
@@ -801,6 +856,7 @@ function drawPreview() {
     const l = S.layers[i];
     if (l) { pl.color = l.pen.color; pl.name = l.name; }
   });
+  if (preview.cropState && srcBmp) preview.cropState = { full: fullNow(), img: srcBmp, c: { ...S.image.crop } };
   preview.set(result.drawing, result.place, imgBitmap, showOpts());
   renderStats();
 }
@@ -849,13 +905,40 @@ upto.addEventListener("input", () => {
 $<HTMLInputElement>("v-travel").addEventListener("change", (e) => { view.travel = (e.target as HTMLInputElement).checked; preview.update(showOpts()); });
 $<HTMLInputElement>("v-image").addEventListener("change", (e) => { view.image = (e.target as HTMLInputElement).checked; preview.update(showOpts()); });
 $("v-fit").addEventListener("click", () => preview.fit());
-$("v-move").addEventListener("click", () => {
-  preview.moveMode = !preview.moveMode;
-  $("v-move").classList.toggle("on", preview.moveMode);
-  stage.classList.toggle("moving", preview.moveMode);
+/**
+ * Use crop `c`, keeping what stays of the image exactly where it was on the paper
+ * (scale and shift are adjusted), instead of fitting the new crop afresh.
+ */
+function setCrop(c: Crop, before: Crop) {
+  if (srcBmp) {
+    // From the settings alone (not from the last prepared image), so quick edits chain right.
+    const full = fullPlace(placeImage(S, cropAspect(before), 1), before);
+    Object.assign(S.image, placementFor(S, cropPlace(full, c), cropAspect(c)));
+  }
+  Object.assign(S.image.crop, c);
+}
+/** Width / height of the source image after crop `c`. */
+const cropAspect = (c: Crop) => (srcW * (1 - (c.l + c.r) / 100)) / (srcH * (1 - (c.t + c.b) / 100));
+/** Where the whole uncropped image lies under the current settings. */
+const fullNow = () => fullPlace(placeImage(S, cropAspect(S.image.crop), 1), S.image.crop);
+function setCropMode(on: boolean) {
+  if (on && (!result || !srcBmp)) return;
+  preview.cropState = on ? { full: fullNow(), img: srcBmp!, c: { ...S.image.crop } } : null;
+  $("v-crop").classList.toggle("on", on);
+  stage.classList.toggle("cropping", on);
+  if (on) setMoveMode(false);
   preview.render();
-});
-
+}
+function setMoveMode(on: boolean) {
+  preview.moveMode = on;
+  $("v-move").classList.toggle("on", on);
+  stage.classList.toggle("moving", on);
+  if (on) setCropMode(false);
+  preview.render();
+}
+$("v-crop").addEventListener("click", () => setCropMode(!preview.cropState));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && preview.cropState) setCropMode(false); });
+$("v-move").addEventListener("click", () => setMoveMode(!preview.moveMode));
 // ---------- animation ----------
 
 let playing = 0;
@@ -937,3 +1020,6 @@ loadImage().then(async (b) => {
   if (b) await openImage(b, (b as File).name || "saved image");
   else await openImage(await sampleImage(), "Test card");
 });
+
+// Dev only: a handle for the automated UI checks.
+if (import.meta.env.DEV) (window as any).__kk = { preview, S, place: () => result?.place };

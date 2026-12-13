@@ -15,6 +15,7 @@ export interface Tone {
 /** One pen: what it draws (style and tone source) and how. */
 export interface Layer {
   name: string;
+  auto: boolean; // the name follows the style until the user names the layer
   on: boolean;
   style: StyleId;
   source: Source;
@@ -60,8 +61,18 @@ export interface Settings {
   };
 }
 
+export const STYLE_NAMES: Record<StyleId, string> = {
+  halftone: "Halftone",
+  hatch: "Hatching",
+  squiggle: "Squiggle",
+  outline: "Outline",
+  stipple: "Stippling",
+  tsp: "One line",
+};
+
 export const DEFAULT_LAYER: Layer = {
-  name: "Layer 1",
+  name: "Halftone",
+  auto: true,
   on: true,
   style: "halftone",
   source: "lum",
@@ -120,15 +131,20 @@ export const PAPERS: { id: string; label: string; w: number; h: number }[] = [
 ];
 
 function merge(d: any, s: any): any {
-  if (Array.isArray(d)) return Array.isArray(s) ? s : d;
+  if (Array.isArray(d)) return structuredClone(Array.isArray(s) ? s : d);
   if (typeof d !== "object" || d === null) return typeof s === typeof d ? s : d;
   const out: any = {};
-  for (const k of Object.keys(d)) out[k] = s && typeof s === "object" && k in s ? merge(d[k], s[k]) : d[k];
+  // never hand out the defaults' own objects: editing the settings would edit the defaults
+  for (const k of Object.keys(d)) out[k] = s && typeof s === "object" && k in s ? merge(d[k], s[k]) : structuredClone(d[k]);
   return out;
 }
 
 export function withLayerDefaults(l: unknown): Layer {
-  return merge(DEFAULT_LAYER, l);
+  const out: Layer = merge(DEFAULT_LAYER, l);
+  // Saves from before `auto`: a generic "Layer N" name follows the style from now on.
+  if (l && typeof l === "object" && !("auto" in l)) out.auto = /^Layer \d+$/.test(out.name);
+  if (out.auto) out.name = STYLE_NAMES[out.style];
+  return out;
 }
 
 /** Saved settings over the defaults, so old saves gain new fields. Saves from before layers become one layer. */
@@ -208,4 +224,41 @@ export function channel(rgba: Uint8ClampedArray, n: number, l: Pick<Layer, "sour
     out[i] = v;
   }
   return out;
+}
+
+export type Crop = Settings["image"]["crop"];
+
+/** Centre of the crop region in the full image's own frame (mm, x right, y up, before flip and turn). */
+function cropCentre(c: Crop, W: number, H: number): [number, number] {
+  const fw = 1 - (c.l + c.r) / 100, fh = 1 - (c.t + c.b) / 100;
+  return [(c.l / 100 + fw / 2 - 0.5) * W, (0.5 - (c.t / 100 + fh / 2)) * H];
+}
+/** A local offset turned onto the paper, as the image is mirrored and turned. */
+function turn(p: Place, lx: number, ly: number): [number, number] {
+  const r = (p.rot * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+  const x = p.flip ? -lx : lx;
+  return [x * c - ly * s, x * s + ly * c];
+}
+
+/** Where the whole, uncropped image lies, given where its crop `c` lies (`p`). */
+export function fullPlace(p: Place, c: Crop): Place {
+  const W = p.w / Math.max(0.01, 1 - (c.l + c.r) / 100), H = p.h / Math.max(0.01, 1 - (c.t + c.b) / 100);
+  const [ox, oy] = turn(p, ...cropCentre(c, W, H));
+  return { ...p, cx: p.cx - ox, cy: p.cy - oy, w: W, h: H };
+}
+
+/** Where crop `c` of the whole image lies, given where the whole image lies (`f`). */
+export function cropPlace(f: Place, c: Crop): Place {
+  const [ox, oy] = turn(f, ...cropCentre(c, f.w, f.h));
+  return { ...f, cx: f.cx + ox, cy: f.cy + oy, w: f.w * (1 - (c.l + c.r) / 100), h: f.h * (1 - (c.t + c.b) / 100) };
+}
+
+/**
+ * Scale and shift that put an image of aspect `aspect` (w / h) exactly at `target`:
+ * the inverse of placeImage, so a new crop stays where it was shown.
+ */
+export function placementFor(s: Settings, target: Place, aspect: number): { scale: number; dx: number; dy: number } {
+  const a = drawArea(s);
+  const { w, h } = paperSize(s);
+  return { scale: (target.w / Math.min(a.x1 - a.x0, (a.y1 - a.y0) * aspect)) * 100, dx: target.cx - w / 2, dy: target.cy - h / 2 };
 }

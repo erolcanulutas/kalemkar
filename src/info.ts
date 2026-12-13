@@ -71,7 +71,8 @@ export const INFO: Record<string, string> = {
   "tsp.iters": "Relaxation rounds for the points (as in stippling): even spacing gives a calmer line.",
   "tsp.improve": "Seconds spent untangling the line (2-opt): removes crossings and shortens it.",
   "tsp.maxJump": "Where the line would jump further than this, the pen lifts instead: no stray strokes across white. 0 = never lift.",
-  crop: "Cuts this much off each side of the image, in % of its width or height, before anything else.",
+  crop: "Cuts this much off each side of the image, in % of its width or height. Easier: press Crop under the preview and drag the frame's edges, corners or middle. What stays keeps its place and size on the paper.",
+  layerName: "The layer's name, shown in the list, the G-code menu and the pen-change messages. Until you type one, it follows the style (Halftone, Squiggle, …).",
   removeBg: "Finds the subject (a person, an object) and turns everything else white, with an AI model that runs in your browser. The model (~45 MB) downloads on first use and is then cached; the image never leaves your computer.",
   play: "Plays the drawing in the order the pen will draw it, layer by layer. Choose how long the replay takes.",
   // test runs
