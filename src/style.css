@@ -91,6 +91,9 @@ body {
 .panel {
   grid-area: panel;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  min-width: 0;
   border-right: 1px solid var(--rule);
   background: var(--paper);
 }
@@ -112,12 +115,13 @@ body {
 
 .row {
   display: grid;
-  grid-template-columns: 120px 1fr;
+  grid-template-columns: 104px minmax(0, 1fr) 18px;
   align-items: center;
-  column-gap: 10px;
+  column-gap: 8px;
+  min-width: 0;
 }
 .row .lbl { color: var(--ink-2); font-size: 13px; }
-.row .hint { grid-column: 2; color: var(--ink-3); font-size: 11.5px; line-height: 1.3; margin-top: 2px; }
+.row .hint { grid-column: 2 / -1; color: var(--ink-3); font-size: 11.5px; line-height: 1.3; margin-top: 2px; }
 .row-check input { justify-self: start; }
 
 input[type="number"], select {
@@ -131,8 +135,10 @@ input[type="number"], select {
 }
 select { font-family: var(--sans); }
 input:focus-visible, select:focus-visible, .btn:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; }
-.num { display: flex; align-items: center; gap: 6px; }
-.num em { font-style: normal; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; min-width: 34px; }
+.num { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.num input { flex: 1 1 0; min-width: 0; width: auto; }
+.num em { flex: none; font-style: normal; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
+input, select { min-width: 0; max-width: 100%; }
 .slide { display: flex; align-items: center; gap: 8px; }
 .slide input { flex: 1; min-width: 0; accent-color: var(--indigo); }
 .slide output { font: 12px var(--mono); color: var(--ink-2); min-width: 38px; text-align: right; }
@@ -279,6 +285,10 @@ input[type="color"] { width: 44px; height: 26px; padding: 0 2px; border: 1px sol
 .sec > summary > span { display: inline-flex; align-items: center; gap: 7px; }
 .info {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   width: 15px;
   height: 15px;
   padding: 0;
@@ -286,8 +296,7 @@ input[type="color"] { width: 44px; height: 26px; padding: 0 2px; border: 1px sol
   border-radius: 50%;
   background: var(--card);
   color: var(--ink-3);
-  font: italic 600 10px/13px var(--serif);
-  text-align: center;
+  font: 600 10px/1 var(--sans);
   cursor: help;
 }
 .info:hover, .info.pinned { border-color: var(--indigo); color: var(--indigo); background: var(--indigo-soft); }
@@ -312,17 +321,17 @@ input[type="color"] { width: 44px; height: 26px; padding: 0 2px; border: 1px sol
 
 /* ---------- layers ---------- */
 
-.styles { grid-template-columns: repeat(3, 1fr); }
+.styles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .style-btn { padding: 8px 4px 7px; }
 .layer-head { margin: 0 0 2px; font-size: 12px; color: var(--ink-3); }
 .layer-head b { color: var(--indigo); font-weight: 600; }
-.row-wide { grid-template-columns: 70px 1fr; }
+.row-wide { grid-template-columns: 70px minmax(0, 1fr) 18px; }
 .presets { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .presets select { flex: 1 1 100%; min-width: 0; }
 .layers { display: grid; gap: 4px; }
 .layer {
   display: grid;
-  grid-template-columns: auto auto 1fr auto auto;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
@@ -360,7 +369,7 @@ input.text {
   color: var(--ink);
   font: 400 13px var(--sans);
 }
-.crop { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.crop { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; min-width: 0; }
 .crop label { display: grid; gap: 1px; }
 .crop em { font-style: normal; font-size: 10.5px; color: var(--ink-3); }
 .crop input { padding: 4px 4px; }
@@ -409,3 +418,21 @@ input.text {
 .menu button:hover { background: var(--indigo-soft); }
 .menu b { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
 .menu span { font-size: 11.5px; color: var(--ink-3); }
+
+/* ---------- reset buttons ---------- */
+
+.reset {
+  grid-column: 3;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-3);
+  font: 13px/1 var(--sans);
+  cursor: pointer;
+  visibility: hidden;
+}
+.reset.on { visibility: visible; }
+.reset:hover { color: var(--indigo); background: var(--indigo-soft); }

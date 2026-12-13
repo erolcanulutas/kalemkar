@@ -165,13 +165,40 @@ function section(title: string, info = "", open = true): HTMLElement {
   return d.querySelector(".body")!;
 }
 
-function row(parent: HTMLElement, label: string, input: HTMLElement, hint = "", info = ""): HTMLElement {
+/** ↺ button that puts a setting back to its default; shown only when it differs. */
+function resetButton(path: string, after?: () => void): HTMLElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "reset";
+  b.textContent = "↺";
+  const def = () => defaultOf(path);
+  const show = (v: unknown) => (typeof v === "object" ? Object.values(v as object).join(" / ") : typeof v === "boolean" ? (v ? "on" : "off") : String(v));
+  b.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    set(path, structuredClone(def()));
+    after?.();
+    changed(!NO_REGEN.has(path));
+  });
+  updaters.push(() => {
+    const differs = JSON.stringify(get(path)) !== JSON.stringify(def());
+    b.classList.toggle("on", differs);
+    b.tabIndex = differs ? 0 : -1;
+    b.title = `Back to the default: ${show(def())}`;
+  });
+  return b;
+}
+/** Paths whose change needs no new drawing (machine settings, pen colour). */
+const NO_REGEN = new Set<string>();
+
+function row(parent: HTMLElement, label: string, input: HTMLElement, hint = "", info = "", reset = "", after?: () => void): HTMLElement {
   const r = document.createElement("label");
   r.className = "row";
   r.innerHTML = `<span class="lbl">${label}</span>`;
   const ib = infoButton(info);
   if (ib) r.querySelector(".lbl")!.append(ib);
   r.append(input);
+  if (reset) r.append(resetButton(reset, after));
   if (hint) {
     const h = document.createElement("span");
     h.className = "hint";
@@ -182,7 +209,8 @@ function row(parent: HTMLElement, label: string, input: HTMLElement, hint = "", 
   return r;
 }
 
-function num(parent: HTMLElement, label: string, path: string, o: { min?: number; max?: number; step?: number; unit?: string; hint?: string; onSet?: () => void; regen?: boolean } = {}) {
+function num(parent: HTMLElement, label: string, path: string, o: { min?: number; max?: number; step?: number; unit?: string; hint?: string; onSet?: () => void; regen?: boolean; noReset?: boolean } = {}) {
+  if (o.regen === false) NO_REGEN.add(path);
   const wrap = document.createElement("span");
   wrap.className = "num";
   const i = document.createElement("input");
@@ -202,7 +230,7 @@ function num(parent: HTMLElement, label: string, path: string, o: { min?: number
     changed(o.regen ?? true);
   });
   updaters.push(() => { if (document.activeElement !== i) i.value = String(+(+get(path)).toFixed(3)); });
-  return row(parent, label, wrap, o.hint, infoKey(path));
+  return row(parent, label, wrap, o.hint, infoKey(path), o.noReset ? "" : path, o.onSet);
 }
 
 function slider(parent: HTMLElement, label: string, path: string, min: number, max: number, step: number, fmt = (v: number) => String(v)) {
@@ -217,10 +245,11 @@ function slider(parent: HTMLElement, label: string, path: string, min: number, m
   i.addEventListener("input", () => { set(path, parseFloat(i.value)); out.textContent = fmt(+i.value); changed(); });
   i.addEventListener("dblclick", () => { set(path, defaultOf(path)); changed(); });
   updaters.push(() => { i.value = String(get(path)); out.textContent = fmt(get(path)); });
-  return row(parent, label, wrap, "", infoKey(path));
+  return row(parent, label, wrap, "", infoKey(path), path);
 }
 
 function select(parent: HTMLElement, label: string, path: string, opts: [string, string][], o: { onSet?: () => void; regen?: boolean; hint?: string } = {}) {
+  if (o.regen === false) NO_REGEN.add(path);
   const s = document.createElement("select");
   s.innerHTML = opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
   s.addEventListener("change", () => {
@@ -230,25 +259,27 @@ function select(parent: HTMLElement, label: string, path: string, opts: [string,
     changed(o.regen ?? true);
   });
   updaters.push(() => (s.value = String(get(path))));
-  return row(parent, label, s, o.hint, infoKey(path));
+  return row(parent, label, s, o.hint, infoKey(path), path, o.onSet);
 }
 
 function check(parent: HTMLElement, label: string, path: string, o: { regen?: boolean; hint?: string } = {}) {
+  if (o.regen === false) NO_REGEN.add(path);
   const i = document.createElement("input");
   i.type = "checkbox";
   i.addEventListener("change", () => { set(path, i.checked); changed(o.regen ?? true); });
   updaters.push(() => (i.checked = !!get(path)));
-  const r = row(parent, label, i, o.hint, infoKey(path));
+  const r = row(parent, label, i, o.hint, infoKey(path), path);
   r.classList.add("row-check");
   return r;
 }
 
 function color(parent: HTMLElement, label: string, path: string, regen = false) {
+  if (!regen) NO_REGEN.add(path);
   const i = document.createElement("input");
   i.type = "color";
   i.addEventListener(regen ? "change" : "input", () => { set(path, i.value); changed(regen); });
   updaters.push(() => (i.value = get(path)));
-  return row(parent, label, i, "", infoKey(path));
+  return row(parent, label, i, "", infoKey(path), path);
 }
 
 function buttons(parent: HTMLElement, label: string, list: [string, () => void, string?][], info = "", after: (() => void) | null = () => changed()) {
@@ -443,7 +474,7 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
     w.append(i);
     crop.append(w);
   }
-  row(b, "Crop %", crop, "", "crop");
+  row(b, "Crop %", crop, "", "crop", "image.crop");
 }
 
 // ---------- panel: paper ----------
@@ -459,8 +490,8 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
     },
   });
   const toCustom = () => { S.paper.preset = "custom"; };
-  num(b, "Width", "paper.w", { min: 10, max: 5000, unit: "mm", onSet: toCustom });
-  num(b, "Height", "paper.h", { min: 10, max: 5000, unit: "mm", onSet: toCustom });
+  num(b, "Width", "paper.w", { min: 10, max: 5000, unit: "mm", onSet: toCustom, noReset: true });
+  num(b, "Height", "paper.h", { min: 10, max: 5000, unit: "mm", onSet: toCustom, noReset: true });
   select(b, "Orientation", "paper.landscape", [["false", "Portrait"], ["true", "Landscape"]]);
   num(b, "Margin", "paper.margin", { min: 0, max: 500, unit: "mm" });
 }
