@@ -48,5 +48,4 @@ Sister project of `kundekar`, with the same stack and the same deploy.
 
 ## 4. Next
 
-- Flow-field / hatching along image contours.
-- Simulated drawing time per layer in the G-code menu.
+- Ideas: Truchet tiles, circle packing, text and signature layer.

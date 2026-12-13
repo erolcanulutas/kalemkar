@@ -443,3 +443,9 @@ input.text {
 .stage.cropping canvas { cursor: grab; }
 .tools .icon-btn { min-width: 30px; padding-inline: 8px; }
 .tools .icon-btn:disabled { opacity: 0.35; cursor: default; }
+.ico-flow {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Cg fill='none' stroke='%2327346b' stroke-width='1.1'%3E%3Cpath d='M2 9c8-6 14 6 30-2'/%3E%3Cpath d='M2 14c9-5 13 5 30-1'/%3E%3Cpath d='M2 18c7-3 12 4 30 0'/%3E%3Cpath d='M2 22c8-2 13 3 30 1'/%3E%3Cpath d='M2 25c8-1 13 2 30 1.5'/%3E%3Cpath d='M2 28c8 0 13 1 30 1'/%3E%3C/g%3E%3C/svg%3E");
+}
+.ico-ridges {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Cg fill='none' stroke='%2327346b' stroke-width='1.1'%3E%3Cpath d='M2 8h30'/%3E%3Cpath d='M2 13h9l4-5 4 5h13'/%3E%3Cpath d='M2 18h7l3-3 2-5 3 2 3 6h12'/%3E%3Cpath d='M2 23h6l4-6 4-4 4 5 3 5h9'/%3E%3Cpath d='M2 28h8l3-3 4-2 3 2 3 3h9'/%3E%3C/g%3E%3C/svg%3E");
+}

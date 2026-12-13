@@ -331,6 +331,8 @@ const STYLES: [StyleId, string, string][] = [
   ["outline", "Outline", "Contours or edges"],
   ["stipple", "Stippling", "Evenly spaced dots"],
   ["tsp", "One line", "A single winding line"],
+  ["flow", "Flow lines", "Lines along the shapes"],
+  ["ridges", "Ridges", "Rows lifted by darkness"],
 ];
 const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
 
@@ -603,7 +605,20 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
   num(ts, "Untangle", "L.tsp.improve", { min: 0, max: 30, step: 0.5, unit: "s" });
   num(ts, "Max jump", "L.tsp.maxJump", { min: 0, max: 500, step: 1, unit: "mm", hint: "longer jumps lift the pen" });
   num(ts, "White below", "L.stipple.white", { min: 0, max: 50, step: 1, unit: "%" });
-  b.append(ht, hh, sq, ol, st, ts);
+  const fl = document.createElement("div");
+  num(fl, "Spacing in black", "L.flow.minSpace", { min: 0.2, max: 20, step: 0.1, unit: "mm" });
+  num(fl, "Spacing in white", "L.flow.maxSpace", { min: 0.2, max: 50, step: 0.1, unit: "mm" });
+  slider(fl, "Follow shapes", "L.flow.follow", 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`);
+  num(fl, "Base direction", "L.flow.angle", { min: -180, max: 180, step: 1, unit: "°", hint: "where the image is flat" });
+  num(fl, "Smoothing", "L.flow.smooth", { min: 0.1, max: 20, step: 0.1, unit: "mm", hint: "more: longer, calmer lines" });
+  num(fl, "Shortest line", "L.flow.minLen", { min: 0, max: 100, step: 0.5, unit: "mm" });
+  num(fl, "White below", "L.flow.white", { min: 0, max: 50, step: 1, unit: "%" });
+  const rg = document.createElement("div");
+  num(rg, "Row spacing", "L.ridges.spacing", { min: 0.3, max: 30, step: 0.1, unit: "mm" });
+  num(rg, "Height", "L.ridges.height", { min: 0, max: 100, step: 0.5, unit: "mm", hint: "how far black lifts a row" });
+  num(rg, "Direction", "L.ridges.angle", { min: -180, max: 180, step: 1, unit: "°" });
+  num(rg, "Smoothing", "L.ridges.smooth", { min: 0, max: 20, step: 0.1, unit: "mm" });
+  b.append(ht, hh, sq, ol, st, ts, fl, rg);
   updaters.push(() => {
     const l = L();
     ht.hidden = l.style !== "halftone";
@@ -612,6 +627,8 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
     ol.hidden = l.style !== "outline";
     st.hidden = l.style !== "stipple";
     ts.hidden = l.style !== "tsp";
+    fl.hidden = l.style !== "flow";
+    rg.hidden = l.style !== "ridges";
     sqAngle.hidden = sqDirs.hidden = l.squiggle.path !== "lines";
     olLevels.hidden = l.outline.mode !== "levels";
     olEdges.hidden = l.outline.mode !== "edges";
@@ -1057,12 +1074,13 @@ $("dl-gcode").addEventListener("click", (e) => {
     b.addEventListener("click", () => { menu.hidden = true; fn(); });
     menu.append(b);
   };
-  add(used.length > 1 ? "All pens, one file" : "The whole drawing", used.length > 1 ? "stops (M0) to change the pen between layers" : "from the start", () => gcodeFile());
+  const all = fmtTime(stats(result.drawing, S).seconds);
+  add(used.length > 1 ? "All pens, one file" : "The whole drawing", used.length > 1 ? `${all} · stops (M0) to change the pen between layers` : `${all} · from the start`, () => gcodeFile());
   if (paused) {
     const at = preview.doneItems, total = result.drawing.layers.reduce((a, l) => a + l.items.length, 0);
     add("▶ From the pen position", `resume: pen-down ${(at + 1).toLocaleString()} of ${total.toLocaleString()}, where the replay is paused`, () => gcodeFile(undefined, at));
   }
-  if (used.length > 1) for (const [l, i] of used) add(`<i class="swatch" style="background:${l.color}"></i>${esc(l.name)} only`, `${l.items.length.toLocaleString()} pen-downs`, () => gcodeFile([i]));
+  if (used.length > 1) for (const [l, i] of used) add(`<i class="swatch" style="background:${l.color}"></i>${esc(l.name)} only`, `${fmtTime(stats(result.drawing, S, [i]).seconds)} · ${l.items.length.toLocaleString()} pen-downs`, () => gcodeFile([i]));
   menu.hidden = false;
 });
 document.addEventListener("click", (e) => { if (!menu.hidden && !(e.target as HTMLElement).closest(".menu")) menu.hidden = true; });

@@ -10,7 +10,7 @@ import { simplify } from "./simplify";
 
 const MAX_CELLS = 3_000_000;
 
-interface Grid {
+export interface Grid {
   nx: number;
   ny: number;
   x0: number;
@@ -19,7 +19,7 @@ interface Grid {
   v: Float32Array;
 }
 
-function sampleGrid(t: Tone, detail: number, smooth: number): Grid {
+export function sampleGrid(t: Tone, detail: number, smooth: number): Grid {
   const b = t.bounds!;
   const W = b.x1 - b.x0, H = b.y1 - b.y0;
   const res = Math.max(detail, 0.05, Math.sqrt((W * H) / MAX_CELLS));
@@ -61,7 +61,7 @@ function blur(v: Float32Array, nx: number, ny: number, sigma: number) {
 }
 
 /** Cut polylines where they leave the image or the margins; drop short ones; simplify. */
-function finish(t: Tone, lines: number[][], minLen: number, tol: number, out: Item[], keep: (x: number, y: number) => boolean = () => true) {
+export function finish(t: { inside(x: number, y: number): boolean }, lines: number[][], minLen: number, tol: number, out: Item[], keep: (x: number, y: number) => boolean = () => true) {
   for (const q of lines) {
     let cur: number[] = [];
     const flush = () => {

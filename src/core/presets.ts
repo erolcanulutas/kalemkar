@@ -39,4 +39,6 @@ export const PRESETS: { id: string; name: string; layers: () => Layer[] }[] = [
     name: "Contour map",
     layers: () => [L({ name: "Contours", style: "outline", outline: { mode: "levels", levels: 8, smooth: 1.2 } as any, pen: { width: 0.4, color: "#7a3b16" } })],
   },
+  { id: "flow", name: "Flow lines, like an engraving", layers: () => [L({ style: "flow" })] },
+  { id: "ridges", name: "Ridges, fine pen", layers: () => [L({ style: "ridges", ridges: { spacing: 2, height: 7 }, pen: { width: 0.3 } })] },
 ];

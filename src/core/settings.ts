@@ -1,6 +1,6 @@
 import type { Place, Rect } from "./types";
 
-export type StyleId = "halftone" | "hatch" | "squiggle" | "outline" | "stipple" | "tsp";
+export type StyleId = "halftone" | "hatch" | "squiggle" | "outline" | "stipple" | "tsp" | "flow" | "ridges";
 export type Dialect = "mach3" | "grbl" | "generic";
 /** Where a layer's tone comes from: lightness, a CMYK ink, or closeness to a colour. */
 export type Source = "lum" | "c" | "m" | "y" | "k" | "color";
@@ -29,6 +29,8 @@ export interface Layer {
   outline: { mode: "levels" | "edges"; levels: number; smooth: number; detail: number; edges: number; minLen: number };
   stipple: { dots: number; iters: number; white: number; size: "same" | "tone"; maxDot: number };
   tsp: { dots: number; iters: number; improve: number; maxJump: number };
+  flow: { minSpace: number; maxSpace: number; angle: number; follow: number; smooth: number; minLen: number; white: number };
+  ridges: { spacing: number; height: number; angle: number; smooth: number; minLen: number };
 }
 
 export interface Settings {
@@ -70,6 +72,8 @@ export const STYLE_NAMES: Record<StyleId, string> = {
   outline: "Outline",
   stipple: "Stippling",
   tsp: "One line",
+  flow: "Flow lines",
+  ridges: "Ridges",
 };
 
 export const DEFAULT_LAYER: Layer = {
@@ -88,6 +92,8 @@ export const DEFAULT_LAYER: Layer = {
   outline: { mode: "levels", levels: 5, smooth: 0.6, detail: 0.3, edges: 12, minLen: 2 },
   stipple: { dots: 6000, iters: 12, white: 3, size: "same", maxDot: 1.5 },
   tsp: { dots: 3000, iters: 10, improve: 2, maxJump: 8 },
+  flow: { minSpace: 0.8, maxSpace: 5, angle: 0, follow: 0.85, smooth: 2, minLen: 3, white: 5 },
+  ridges: { spacing: 3, height: 9, angle: 0, smooth: 1, minLen: 1 },
 };
 
 export const DEFAULTS: Settings = {

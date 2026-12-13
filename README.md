@@ -31,6 +31,8 @@ pen (*kalem*); a *kalemkâr* is the artist who does it. Sister project of
 - [x] **Long jobs:** resume a stopped drawing from the replay's position; registration marks
       for lining up pens; M0 pauses every N metres of line; join near line ends (zigzag
       hatching, fewer lifts); stippling with dot size by tone
+- [x] Flow lines (evenly spaced streamlines along the image's contours) and Ridges
+      (rows lifted by darkness, hidden lines removed); time per pen in the G-code menu
 
 See [PLAN.md](PLAN.md) for the design.
 
@@ -58,6 +60,8 @@ the margins. **G-code** draws it with the pen on Z:
 | Squiggle | Lines (any direction), a spiral or circles that wave harder and faster where the image is darker |
 | Stippling | Evenly spaced dots, denser where darker (weighted Voronoi stippling, Lloyd relaxation) |
 | One line (TSP) | The stippling dots joined into one winding line (nearest neighbour + 2-opt); the pen lifts only over long jumps |
+| Flow lines | Evenly spaced streamlines (Jobard & Lefer) running along the tone contours, closer where darker; straight at a base direction where the image is flat |
+| Ridges | Parallel rows lifted by the darkness under them; rows in front hide the ones behind (a horizon per position) |
 | Outline | *Contours of tone*: one line per tone step, like a contour map. *Edges*: the outlines of shapes (zero crossings of a difference of blurs, kept where the tone changes fast) |
 
 **Layers** are pens. Each has its own style, tone and pen; they are drawn top to bottom.

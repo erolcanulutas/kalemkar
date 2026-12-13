@@ -9,6 +9,7 @@ import type { Tone } from "./tone";
 import { simplify } from "./simplify";
 import { outline } from "./outline";
 import { stipple, tsp } from "./stipple";
+import { flow, ridges } from "./flow";
 
 const RAD = Math.PI / 180;
 
@@ -179,6 +180,10 @@ export function generate(t: Tone, s: Layer): Item[] {
       return stipple(t, s);
     case "tsp":
       return tsp(t, s);
+    case "flow":
+      return flow(t, s);
+    case "ridges":
+      return ridges(t, s);
     default:
       return halftone(t, s);
   }
