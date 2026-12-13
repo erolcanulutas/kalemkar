@@ -8,7 +8,7 @@
 import type { Item } from "./core/types";
 import { contours, type Grid } from "./core/outline";
 import { simplify } from "./core/simplify";
-import { skeletonPaths } from "./core/skeleton";
+import { skeletonPaths, smoothPath } from "./core/skeleton";
 
 export interface SvgLayer {
   name: string;
@@ -182,7 +182,8 @@ async function traceText(t: SVGTextElement, fill: "stroke" | "outline" | "hatch"
     c.drawImage(img, 0, 0, W, H);
     const a = c.getImageData(0, 0, W, H).data, v = new Float32Array(W * H);
     for (let q = 0; q < W * H; q++) v[q] = a[q * 4 + 3] / 255;
-    if (fill === "stroke") return skeletonPaths(v, W, H).map((p) => p.map((c, i) => (i % 2 ? y0 : x0) + c / k));
+    if (fill === "stroke")
+      return skeletonPaths(v, W, H).map((p) => simplify(smoothPath(p), 0.7).map((c, i) => (i % 2 ? y0 : x0) + c / k));
     const g: Grid = { nx: W, ny: H, x0, y0, res: 1 / k, v };
     if (fill === "outline") return contours(g, 0.5);
     // fill: horizontal lines 0.3 mm apart, plus the outline for crisp edges

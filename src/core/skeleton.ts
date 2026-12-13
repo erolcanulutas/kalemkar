@@ -82,3 +82,26 @@ function trace(im: Uint8Array, w: number, h: number): number[][] {
   for (const o of on) if (deg[o] === 0) out.push([...xy(o)]); // a dot (the stop of an i)
   return out;
 }
+
+/**
+ * Takes out the pixel staircase of a traced centre line: a few rounds of neighbour
+ * averaging (the ends stay put, so strokes still meet), for straight diagonals and
+ * round curves. Then simplify with about a pixel's tolerance.
+ */
+export function smoothPath(p: number[], rounds = 3): number[] {
+  const n = p.length / 2;
+  if (n < 3) return p;
+  const closed = Math.hypot(p[0] - p[p.length - 2], p[1] - p[p.length - 1]) < 1e-9;
+  let a = p.slice();
+  for (let r = 0; r < rounds; r++) {
+    const b = a.slice();
+    for (let i = 1; i < n - 1; i++)
+      for (const c of [0, 1]) b[2 * i + c] = (a[2 * (i - 1) + c] + 2 * a[2 * i + c] + a[2 * (i + 1) + c]) / 4;
+    if (closed && n > 3) {
+      // a loop (O, 0) has no ends: smooth through the joint too
+      for (const c of [0, 1]) b[c] = b[2 * (n - 1) + c] = (a[2 * (n - 2) + c] + 2 * a[c] + a[2 + c]) / 4;
+    }
+    a = b;
+  }
+  return a;
+}
