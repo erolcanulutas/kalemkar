@@ -363,6 +363,11 @@ export class Preview {
     c.restore();
   }
 
+  /** Items fully drawn at the current replay position (index of the one in progress). */
+  get doneItems(): number {
+    return Math.max(0, this.built);
+  }
+
   /** Where the pen is now (paper mm), for the animation's marker. */
   penAt(): [number, number] {
     return [this.bx, this.by];

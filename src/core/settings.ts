@@ -22,12 +22,12 @@ export interface Layer {
   sourceColor: string; // for source = color
   sourceTol: number; // %, how far from that colour still counts
   tone: Tone;
-  pen: { width: number; color: string };
+  pen: { width: number; color: string; join: number }; // join: link line ends closer than this (mm) instead of lifting
   halftone: { cell: number; angle: number; fill: "solid" | "circle"; minDot: number; overlap: number };
   hatch: { spacing: number; layers: number; angle: number; minLen: number };
   squiggle: { path: "lines" | "spiral" | "circles"; spacing: number; angle: number; minWave: number; maxWave: number; liftInWhite: boolean };
   outline: { mode: "levels" | "edges"; levels: number; smooth: number; detail: number; edges: number; minLen: number };
-  stipple: { dots: number; iters: number; white: number };
+  stipple: { dots: number; iters: number; white: number; size: "same" | "tone"; maxDot: number };
   tsp: { dots: number; iters: number; improve: number; maxJump: number };
 }
 
@@ -44,6 +44,7 @@ export interface Settings {
   };
   layers: Layer[];
   active: number; // the layer being edited
+  marks: boolean; // registration marks at the drawing area's corners, drawn first by every pen
   machine: {
     dialect: Dialect;
     zDown: number; // pen on the paper (Z0 = pen tip just touching)
@@ -57,6 +58,7 @@ export interface Settings {
     workX: number; // machine work area, 0 = don't check
     workY: number;
     pauseMin: number; // M0 pause about every this many minutes, 0 = never
+    pauseM: number; // M0 pause about every this many metres drawn, 0 = never
     testStep: number; // Z step between the lines of the pen-pressure test
   };
 }
@@ -79,12 +81,12 @@ export const DEFAULT_LAYER: Layer = {
   sourceColor: "#c0392b",
   sourceTol: 35,
   tone: { brightness: 0, contrast: 0, gamma: 1, invert: false },
-  pen: { width: 0.5, color: "#1d2a4d" },
+  pen: { width: 0.5, color: "#1d2a4d", join: 0 },
   halftone: { cell: 3, angle: 45, fill: "solid", minDot: 0.3, overlap: 0.8 },
   hatch: { spacing: 1.5, layers: 4, angle: 45, minLen: 1 },
   squiggle: { path: "lines", spacing: 2, angle: 0, minWave: 0.8, maxWave: 6, liftInWhite: false },
   outline: { mode: "levels", levels: 5, smooth: 0.6, detail: 0.3, edges: 12, minLen: 2 },
-  stipple: { dots: 6000, iters: 12, white: 3 },
+  stipple: { dots: 6000, iters: 12, white: 3, size: "same", maxDot: 1.5 },
   tsp: { dots: 3000, iters: 10, improve: 2, maxJump: 8 },
 };
 
@@ -93,6 +95,7 @@ export const DEFAULTS: Settings = {
   image: { scale: 100, dx: 0, dy: 0, rot: 0, flip: false, crop: { l: 0, r: 0, t: 0, b: 0 }, removeBg: false },
   layers: [DEFAULT_LAYER],
   active: 0,
+  marks: false,
   machine: {
     dialect: "mach3",
     zDown: -0.5,
@@ -106,6 +109,7 @@ export const DEFAULTS: Settings = {
     workX: 0,
     workY: 0,
     pauseMin: 0,
+    pauseM: 0,
     testStep: 0.25,
   },
 };

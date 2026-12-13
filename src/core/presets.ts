@@ -2,7 +2,8 @@
 
 import { DEFAULT_LAYER, type Layer } from "./settings";
 
-const L = (o: Partial<Layer> & Record<string, unknown>): Layer => {
+type Part = { [K in keyof Layer]?: Layer[K] extends object ? Partial<Layer[K]> : Layer[K] };
+const L = (o: Part): Layer => {
   const base = structuredClone(DEFAULT_LAYER);
   base.auto = !o.name; // a preset's own names stay
   for (const [k, v] of Object.entries(o)) (base as any)[k] = v && typeof v === "object" && !Array.isArray(v) ? { ...(base as any)[k], ...v } : v;

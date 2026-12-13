@@ -3,6 +3,7 @@
 // pattern moves and turns with the image.
 
 import type { Item, Rect } from "./types";
+import { disc } from "./disc";
 import type { Layer } from "./settings";
 import type { Tone } from "./tone";
 import { simplify } from "./simplify";
@@ -55,20 +56,7 @@ export function halftone(t: Tone, s: Layer): Item[] {
       // Ink area / cell area = darkness; capped where neighbouring dots fully cover.
       const r = Math.min(cell * Math.sqrt(d / Math.PI), cell * 0.71);
       if (2 * r < Math.max(p.minDot, 0.01)) continue;
-      const outer = r - pen / 2; // the ring's centre line; the pen adds half its width
-      if (outer < pen * 0.3) {
-        items.push({ kind: "line", pts: [x, y] });
-        continue;
-      }
-      if (p.fill === "circle") {
-        items.push({ kind: "rings", cx: x, cy: y, r: [outer] });
-        continue;
-      }
-      const radii: number[] = [];
-      for (let rr = outer; rr > step * 0.5 || !radii.length; rr -= step) radii.push(rr);
-      if (radii[radii.length - 1] > pen * 0.6) radii.push(0); // close the hole in the middle
-      radii.reverse();
-      items.push({ kind: "rings", cx: x, cy: y, r: radii });
+      items.push(disc(x, y, r, pen, step, p.fill !== "circle"));
     }
   }
   return items;

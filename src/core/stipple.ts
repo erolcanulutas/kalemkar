@@ -11,6 +11,7 @@
 import type { Item } from "./types";
 import type { Layer } from "./settings";
 import type { Tone } from "./tone";
+import { disc } from "./disc";
 
 const MAX_CELLS = 400_000;
 
@@ -172,7 +173,19 @@ class PointGrid {
 export function stipple(t: Tone, l: Layer): Item[] {
   const P = stippleDots(t, l.stipple.dots, Math.max(0, Math.round(l.stipple.iters)), l.stipple.white);
   const items: Item[] = [];
-  for (let q = 0; q < P.length; q += 2) items.push({ kind: "line", pts: [P[q], P[q + 1]] });
+  const pen = l.pen.width;
+  if (l.stipple.size !== "tone") {
+    for (let q = 0; q < P.length; q += 2) items.push({ kind: "line", pts: [P[q], P[q + 1]] });
+    return items;
+  }
+  // Dot size by darkness too: from the pen's own dot in light areas to maxDot in black.
+  const b = t.bounds!;
+  const spacing = Math.sqrt(((b.x1 - b.x0) * (b.y1 - b.y0)) / Math.max(1, l.stipple.dots));
+  const big = Math.max(pen, l.stipple.maxDot);
+  for (let q = 0; q < P.length; q += 2) {
+    const d = t.avg(P[q], P[q + 1], spacing / 2);
+    items.push(disc(P[q], P[q + 1], (pen + (big - pen) * d) / 2, pen, pen * 0.8));
+  }
   return items;
 }
 

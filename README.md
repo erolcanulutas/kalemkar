@@ -27,7 +27,10 @@ pen (*kalem*); a *kalemkâr* is the artist who does it. Sister project of
       with M0 pen changes; SVG with one Inkscape layer per pen
 - [x] Stippling (weighted Voronoi) and one-line TSP art; drawing animation; built-in and
       saved presets; settings file export/import; crop; AI background removal
-- [ ] Multiple pens / colors
+- [x] Crop by dragging on the preview; replay with pause, resume and stop at the machine's pace
+- [x] **Long jobs:** resume a stopped drawing from the replay's position; registration marks
+      for lining up pens; M0 pauses every N metres of line; join near line ends (zigzag
+      hatching, fewer lifts); stippling with dot size by tone
 
 See [PLAN.md](PLAN.md) for the design.
 

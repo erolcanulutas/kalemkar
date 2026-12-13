@@ -3,6 +3,7 @@
 import { Tone } from "./core/tone";
 import { generate } from "./core/styles";
 import { order } from "./core/order";
+import { joinLines, marks } from "./core/post";
 import { channel, drawArea, paperSize, placeImage, type Settings } from "./core/settings";
 import type { Drawing, PenLayer } from "./core/types";
 
@@ -30,7 +31,9 @@ self.onmessage = (e: MessageEvent<Req>) => {
     let lum = channels.get(key);
     if (!lum) channels.set(key, (lum = channel(img!.rgba, img!.w * img!.h, l)));
     const tone = new Tone(lum, img!.w, img!.h, l.tone, place, clip);
-    return { name: l.name, color: l.pen.color, width: l.pen.width, items: order(generate(tone, l), 0, 0) };
+    let items = joinLines(order(generate(tone, l), 0, 0), l.pen.join);
+    if (s.marks && items.length) items = [...marks(clip), ...items];
+    return { name: l.name, color: l.pen.color, width: l.pen.width, items };
   });
   const drawing: Drawing = { width: w, height: h, layers };
   self.postMessage({ id: msg.id, drawing, place, ms: performance.now() - t0 });

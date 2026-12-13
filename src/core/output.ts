@@ -60,11 +60,11 @@ function itemEnds(it: Item): [number, number, number, number] {
 }
 
 /** Seconds for each item: the travel to it, pen down, drawing, pen up. */
-function itemTimes(layers: PenLayer[], s: Settings): { t: number[]; drawMm: number; travelMm: number } {
+function itemTimes(layers: PenLayer[], s: Settings): { t: number[]; len: number[]; drawMm: number; travelMm: number } {
   const m = s.machine;
   const z = Math.abs(m.zUp - m.zDown);
   const lift = z / m.zFeed + z / m.rapid;
-  const t: number[] = [];
+  const t: number[] = [], len: number[] = [];
   let drawMm = 0, travelMm = 0, px = 0, py = 0;
   for (const it of layers.flatMap((l) => l.items)) {
     const [sx, sy, ex, ey] = itemEnds(it);
@@ -72,10 +72,11 @@ function itemTimes(layers: PenLayer[], s: Settings): { t: number[]; drawMm: numb
     travelMm += tr;
     drawMm += dr;
     t.push(60 * (tr / m.rapid + dr / m.feed + lift));
+    len.push(dr);
     px = ex; py = ey;
   }
   if (m.park === "origin") travelMm += Math.hypot(px, py);
-  return { t, drawMm, travelMm };
+  return { t, len, drawMm, travelMm };
 }
 
 /** Seconds per item across all layers in drawing order: the replay's clock. */
@@ -83,14 +84,19 @@ export function timeline(d: Drawing, s: Settings): number[] {
   return itemTimes(d.layers, s).t;
 }
 
-/** Indices of the items after which the program pauses (M0). */
-function pausePoints(t: number[], everyMin: number): Set<number> {
+/**
+ * Indices of the items after which the program pauses (M0): about every `everyMin`
+ * minutes of machine time or every `everyM` metres drawn, whichever comes first.
+ */
+function pausePoints(t: number[], len: number[], everyMin: number, everyM = 0): Set<number> {
   const out = new Set<number>();
-  if (!(everyMin > 0)) return out;
-  let acc = 0;
+  const byT = everyMin > 0, byL = everyM > 0;
+  if (!byT && !byL) return out;
+  let at = 0, al = 0;
   for (let i = 0; i < t.length - 1; i++) {
-    acc += t[i];
-    if (acc >= everyMin * 60) { out.add(i); acc = 0; }
+    at += t[i];
+    al += len[i];
+    if ((byT && at >= everyMin * 60) || (byL && al >= everyM * 1000)) { out.add(i); at = 0; al = 0; }
   }
   return out;
 }
@@ -98,10 +104,10 @@ function pausePoints(t: number[], everyMin: number): Set<number> {
 export function stats(d: Drawing, s: Settings, which?: number[]): Stats {
   const layers = pick(d, which);
   const items = layers.flatMap((l) => l.items);
-  const { t, drawMm, travelMm } = itemTimes(layers, s);
+  const { t, len, drawMm, travelMm } = itemTimes(layers, s);
   const back = s.machine.park === "origin" && items.length ? (60 * Math.hypot(...(itemEnds(items[items.length - 1]).slice(2) as [number, number]))) / s.machine.rapid : 0;
   const seconds = t.reduce((a, b) => a + b, 0) + back;
-  return { items: items.length, lifts: items.length, drawMm, travelMm, seconds, pauses: pausePoints(t, s.machine.pauseMin).size, pens: layers.length };
+  return { items: items.length, lifts: items.length, drawMm, travelMm, seconds, pauses: pausePoints(t, len, s.machine.pauseMin, s.machine.pauseM).size, pens: layers.length };
 }
 
 const nl = (s: Settings) => (s.machine.dialect === "mach3" ? "\r\n" : "\n");
@@ -165,26 +171,46 @@ class Writer {
 /**
  * G-code for the chosen layers (default: all). With more than one layer the program
  * stops (M0) before each new pen, with the pen lifted 10 mm, and says which pen.
+ * `from` (an index into all items, every layer in order, as the preview counts them)
+ * starts part way: to finish a drawing that was stopped.
  */
-export function writeGcode(d: Drawing, s: Settings, title: string, which?: number[]): string {
+export function writeGcode(d: Drawing, s: Settings, title: string, which?: number[], from = 0): string {
   const m = s.machine;
   const layers = pick(d, which);
   const st = stats(d, s, which);
-  const { t } = itemTimes(layers, s);
-  const pauses = pausePoints(t, m.pauseMin);
+  const { t, len } = itemTimes(layers, s);
+  const pauses = pausePoints(t, len, m.pauseMin, m.pauseM);
+  // where each picked layer starts among all items
+  const base = new Map<PenLayer, number>();
+  let acc = 0;
+  for (const l of d.layers) { base.set(l, acc); acc += l.items.length; }
+  from = Math.max(0, Math.min(acc, Math.round(from)));
+  const resume = from > 0;
   const notes = [`${st.items} pen-downs, about ${Math.round(st.seconds / 60)} min`];
+  if (resume) {
+    const left = layers.reduce((a, l) => a + Math.max(0, Math.min(l.items.length, base.get(l)! + l.items.length - from)), 0);
+    notes.unshift(`RESUMES at pen-down ${from + 1} of ${acc}: ${left} pen-downs left. Keep the paper and X0 Y0 exactly as before`);
+  }
   layers.forEach((l, i) => notes.push(`Pen ${i + 1}: ${l.name}, ${l.color}, ${n(l.width)} mm, ${l.items.length} pen-downs`));
-  if (layers.length > 1) notes.push("Stops M0 before each new pen: change it, then Cycle Start");
+  if (layers.length > 1 || resume) notes.push("Stops M0 before each new pen: change it, then Cycle Start");
   if (pauses.size) notes.push(`${pauses.size} M0 pauses to check the pen, then Cycle Start`);
   const w = new Writer(s, d, header(s, d, title, notes));
-  let pauseNo = 0, idx = 0;
+  let pauseNo = 0, idx = 0, started = false;
   layers.forEach((l, li) => {
-    if (layers.length > 1) {
-      if (li) w.L.push(`G0 Z${n(m.zUp + 10)}`);
+    const b0 = base.get(l)!;
+    if (b0 + l.items.length <= from) { idx += l.items.length; return; } // all drawn already
+    if (layers.length > 1 || resume) {
+      if (started) w.L.push(`G0 Z${n(m.zUp + 10)}`);
       w.L.push(`(Pen ${li + 1} of ${layers.length}: ${clean(l.name)}, ${l.color}, ${n(l.width)} mm. Fit it, Z0 at its tip, then Cycle Start)`);
       w.L.push("M0");
     }
-    for (const it of l.items) {
+    started = true;
+    for (let k = 0; k < l.items.length; k++) {
+      const it = l.items[k];
+      if (b0 + k < from) {
+        if (pauses.has(idx++)) pauseNo++;
+        continue;
+      }
       if (it.kind === "line") {
         const p = it.pts;
         w.rapid(p[0], p[1]);

@@ -445,6 +445,7 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
       S.active = 0;
     }, "drop the other layers: back to one pen"],
   ]);
+  check(b, "Registration marks", "marks", { hint: "a cross at each corner, drawn first by every pen" });
   const keepOnly = layerBtns.querySelectorAll("button")[1];
   updaters.push(() => { keepOnly.hidden = S.layers.length < 2; });
   const nameIn = document.createElement("input");
@@ -594,6 +595,8 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
   num(st, "Dots", "L.stipple.dots", { min: 10, max: 100000, step: 100 });
   num(st, "Relaxation", "L.stipple.iters", { min: 0, max: 50, step: 1, unit: "rounds" });
   num(st, "White below", "L.stipple.white", { min: 0, max: 50, step: 1, unit: "%" });
+  select(st, "Dot size", "L.stipple.size", [["same", "Same: one touch"], ["tone", "By tone"]]);
+  const stMax = num(st, "Biggest dot", "L.stipple.maxDot", { min: 0.1, max: 10, step: 0.1, unit: "mm" });
   const ts = document.createElement("div");
   num(ts, "Points", "L.tsp.dots", { min: 10, max: 30000, step: 100 });
   num(ts, "Relaxation", "L.tsp.iters", { min: 0, max: 50, step: 1, unit: "rounds" });
@@ -612,6 +615,7 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
     sqAngle.hidden = sqDirs.hidden = l.squiggle.path !== "lines";
     olLevels.hidden = l.outline.mode !== "levels";
     olEdges.hidden = l.outline.mode !== "edges";
+    stMax.hidden = l.stipple.size !== "tone";
   });
 }
 {
@@ -637,6 +641,7 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
   b.append(head);
   num(b, "Tip width", "L.pen.width", { min: 0.05, max: 10, step: 0.05, unit: "mm", hint: "the line it really draws" });
   color(b, "Colour", "L.pen.color", true);
+  num(b, "Join gaps", "L.pen.join", { min: 0, max: 20, step: 0.5, unit: "mm", hint: "draw short links instead of lifting; 0 = off" });
 }
 
 // ---------- panel: machine ----------
@@ -655,6 +660,7 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
   num(b, "Work area X", "machine.workX", { min: 0, max: 10000, unit: "mm", hint: "0 = don't check", regen: false });
   num(b, "Work area Y", "machine.workY", { min: 0, max: 10000, unit: "mm", regen: false });
   num(b, "Pause every", "machine.pauseMin", { min: 0, max: 1000, step: 5, unit: "min", hint: "M0 to check the pen; 0 = never", regen: false });
+  num(b, "or every", "machine.pauseM", { min: 0, max: 10000, step: 10, unit: "m", hint: "of drawn line: swap a pen before it fades", regen: false });
 }
 {
   const b = section("Before you draw", "", false);
@@ -672,6 +678,10 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
     download(t.text, `pen-test.${EXT[S.machine.dialect]}`, "text/plain");
   }]], "pentest", null);
   num(b, "Test step", "machine.testStep", { min: 0.05, max: 2, step: 0.05, unit: "mm", regen: false });
+  const rs = document.createElement("span");
+  rs.className = "note";
+  rs.textContent = "Stopped part way? Pause the replay where it stopped, then G-code → From the pen position.";
+  row(b, "Resume", rs, "", "resume");
 }
 {
   const b = section("Settings file", "", false);
@@ -885,6 +895,7 @@ function renderStats() {
     if (l.on && l.style === "halftone" && l.halftone.cell < l.pen.width * 2) warn.push(`${esc(l.name)}: cells under twice the pen width leave little room for tone.`);
   });
   if (!S.layers.some((l) => l.on)) warn.push("Every layer is switched off.");
+  if (S.marks && S.paper.margin < 5) warn.push("Registration marks reach 4 mm into the margin: give it at least 5 mm.");
   const p = result.place;
   $("stats").innerHTML = `
     <span><b>${fmtTime(st.seconds)}</b> estimated</span>
@@ -1024,18 +1035,20 @@ function baseName() {
   return `${slug(srcName || "kalemkar")}-${paper}`;
 }
 const menu = $("gcode-menu");
-function gcodeFile(which?: number[]) {
+function gcodeFile(which?: number[], from = 0) {
   if (!result) return;
   const d = result.drawing;
   const names = (which ?? d.layers.map((_, i) => i)).filter((i) => d.layers[i].items.length).map((i) => slug(d.layers[i].name));
   const ext = EXT[S.machine.dialect];
-  download(writeGcode(d, S, `Kalemkar - ${baseName()} - ${names.join(" + ")}`, which), `${baseName()}-${names.join("+")}.${ext}`, "text/plain");
+  const tail = from ? `-from-${from + 1}` : "";
+  download(writeGcode(d, S, `Kalemkar - ${baseName()} - ${names.join(" + ")}${from ? ` - resume at ${from + 1}` : ""}`, which, from), `${baseName()}-${names.join("+")}${tail}.${ext}`, "text/plain");
 }
 $("dl-gcode").addEventListener("click", (e) => {
   e.stopPropagation();
   if (!result) return;
   const used = result.drawing.layers.map((l, i) => [l, i] as const).filter(([l]) => l.items.length);
-  if (used.length <= 1) { gcodeFile(); return; }
+  const paused = view.upto < 1;
+  if (used.length <= 1 && !paused) { gcodeFile(); return; }
   if (!menu.hidden) { menu.hidden = true; return; }
   menu.innerHTML = "";
   const add = (label: string, sub: string, fn: () => void) => {
@@ -1044,8 +1057,12 @@ $("dl-gcode").addEventListener("click", (e) => {
     b.addEventListener("click", () => { menu.hidden = true; fn(); });
     menu.append(b);
   };
-  add("All pens, one file", "stops (M0) to change the pen between layers", () => gcodeFile());
-  for (const [l, i] of used) add(`<i class="swatch" style="background:${l.color}"></i>${esc(l.name)} only`, `${l.items.length.toLocaleString()} pen-downs`, () => gcodeFile([i]));
+  add(used.length > 1 ? "All pens, one file" : "The whole drawing", used.length > 1 ? "stops (M0) to change the pen between layers" : "from the start", () => gcodeFile());
+  if (paused) {
+    const at = preview.doneItems, total = result.drawing.layers.reduce((a, l) => a + l.items.length, 0);
+    add("▶ From the pen position", `resume: pen-down ${(at + 1).toLocaleString()} of ${total.toLocaleString()}, where the replay is paused`, () => gcodeFile(undefined, at));
+  }
+  if (used.length > 1) for (const [l, i] of used) add(`<i class="swatch" style="background:${l.color}"></i>${esc(l.name)} only`, `${l.items.length.toLocaleString()} pen-downs`, () => gcodeFile([i]));
   menu.hidden = false;
 });
 document.addEventListener("click", (e) => { if (!menu.hidden && !(e.target as HTMLElement).closest(".menu")) menu.hidden = true; });
