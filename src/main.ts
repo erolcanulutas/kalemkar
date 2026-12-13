@@ -53,24 +53,21 @@ const panel = $("panel");
 const stage = $("stage");
 const preview = new Preview($<HTMLCanvasElement>("cv"), {
   move(dx, dy) {
+    startGhost();
     if (movingText()) {
       L().text.x += dx;
       L().text.y += dy;
-      textSoon();
-      return;
+    } else {
+      S.image.dx += dx;
+      S.image.dy += dy;
     }
-    S.image.dx += dx;
-    S.image.dy += dy;
-    livePlace();
+    showGhost();
   },
   scale(f) {
-    if (movingText()) {
-      L().text.size = Math.min(500, Math.max(1, L().text.size * f));
-      textSoon();
-      return;
-    }
-    S.image.scale = Math.min(1000, Math.max(5, S.image.scale * f));
-    livePlace();
+    startGhost();
+    if (movingText()) L().text.size = Math.min(500, Math.max(1, L().text.size * f));
+    else S.image.scale = Math.min(1000, Math.max(5, S.image.scale * f));
+    showGhost();
   },
   done() {
     changed();
@@ -85,21 +82,40 @@ const preview = new Preview($<HTMLCanvasElement>("cv"), {
 });
 /** With a Text layer selected, Move drags and the wheel sizes the text instead of the image. */
 const movingText = () => L().style === "text";
-/** Redraw soon while the text is dragged (numbers in the panel follow at once). */
-function textSoon() {
-  for (const k of ["x", "y", "size"] as const) L().text[k] = Math.round(L().text[k] * 10) / 10;
-  updaters.forEach((u) => u());
-  clearTimeout(regenTimer);
-  regenTimer = window.setTimeout(run, 40);
+/**
+ * While the image or text is dragged, the drawing on screen is moved as it is (a ghost)
+ * and redrawn for real when the drag ends. `ghostBase` = where things were at the start.
+ */
+let ghostBase: { text: boolean; li: number; x: number; y: number; size: number; cx: number; cy: number } | null = null;
+function startGhost() {
+  if (ghostBase || !result) return;
+  const { w, h } = paperSize(S);
+  if (movingText()) {
+    const t = L().text;
+    ghostBase = { text: true, li: S.active, x: t.x, y: t.y, size: t.size, cx: w / 2 + t.x, cy: h / 2 + t.y };
+  } else {
+    const p = result.place;
+    ghostBase = { text: false, li: -1, x: S.image.dx, y: S.image.dy, size: S.image.scale, cx: p.cx, cy: p.cy };
+  }
 }
-/** Move the image frame in the preview at once; the drawing follows when the worker is done. */
-function livePlace() {
-  if (!imgW) return;
-  updaters.forEach((u) => u());
-  preview.setPlace(placeImage(S, imgW, imgH));
-  saveSettings(S);
-  clearTimeout(regenTimer);
-  regenTimer = window.setTimeout(run, 150);
+let panelFrame = 0;
+function showGhost() {
+  const b = ghostBase;
+  if (!b || !result) return;
+  if (b.text) {
+    const t = S.layers[b.li].text;
+    preview.setGhost({ layers: new Set([b.li]), k: t.size / b.size, cx: b.cx, cy: b.cy, dx: t.x - b.x, dy: t.y - b.y });
+  } else {
+    const moving = new Set(S.layers.map((l, i) => (l.style === "text" ? -1 : i)).filter((i) => i >= 0));
+    preview.setGhost({ layers: moving, k: S.image.scale / b.size, cx: b.cx, cy: b.cy, dx: S.image.dx - b.x, dy: S.image.dy - b.y });
+    if (imgW) preview.setPlace(placeImage(S, imgW, imgH));
+  }
+  // the panel's numbers: once a frame is plenty
+  if (!panelFrame) panelFrame = requestAnimationFrame(() => {
+    panelFrame = 0;
+    for (const l of S.layers) for (const k of ["x", "y", "size"] as const) l.text[k] = Math.round(l.text[k] * 10) / 10;
+    updaters.forEach((u) => u());
+  });
 }
 
 // ---------- form helpers ----------
@@ -941,6 +957,7 @@ function drawPreview() {
     const l = S.layers[i];
     if (l) { pl.color = l.pen.color; pl.name = l.name; }
   });
+  ghostBase = null;
   if (preview.cropState && srcBmp) preview.cropState = { full: fullNow(), img: srcBmp, c: { ...S.image.crop } };
   preview.setTimeline(timeline(result.drawing, S));
   preview.set(result.drawing, result.place, imgBitmap, showOpts());

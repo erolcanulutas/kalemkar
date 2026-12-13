@@ -27,6 +27,19 @@ export interface CropState {
   c: Crop;
 }
 
+/**
+ * A move shown before the new drawing is ready: layers in `layers` (all when null)
+ * scaled by k round (cx, cy) and shifted by dx, dy (paper mm).
+ */
+export interface Ghost {
+  layers: Set<number> | null;
+  k: number;
+  cx: number;
+  cy: number;
+  dx: number;
+  dy: number;
+}
+
 type Grip = { l?: boolean; r?: boolean; t?: boolean; b?: boolean; move?: boolean };
 
 export class Preview {
@@ -50,6 +63,13 @@ export class Preview {
   private cum: Float64Array | null = null; // cumulative seconds at the end of each item
   private part: { li: number; path: Path2D; dots: Path2D } | null = null; // the item being drawn
   cropState: CropState | null = null;
+  ghost: Ghost | null = null;
+  // While something moves (drag, pan, zoom), the ink is drawn once into bitmaps and those
+  // are moved instead: stroking tens of thousands of paths per mouse event is what stutters.
+  private fast = false;
+  private fastTimer = 0;
+  private cache: { still: HTMLCanvasElement; moving: HTMLCanvasElement | null; key: string } | null = null;
+  private frame = 0;
 
   constructor(private canvas: HTMLCanvasElement, private hooks: MoveHooks) {
     this.ctx = canvas.getContext("2d")!;
@@ -69,7 +89,7 @@ export class Preview {
       this.ox = mx - (mx - this.ox) * k;
       this.oy = my - (my - this.oy) * k;
       this.s *= k;
-      this.render();
+      this.interact();
     }, { passive: false });
     let drag: { x: number; y: number; image: boolean } | null = null;
     let crop: { grip: Grip; u: number; v: number; c0: Crop } | null = null;
@@ -103,7 +123,7 @@ export class Preview {
       else {
         this.ox += dx;
         this.oy += dy;
-        this.render();
+        this.interact();
       }
     });
     canvas.addEventListener("pointerup", () => {
@@ -164,6 +184,8 @@ export class Preview {
     this.img = img;
     this.show = show;
     this.built = -1;
+    this.ghost = null;
+    this.cache = null;
     if (sizeChanged || !this.fitted) this.fit();
     else this.render();
   }
@@ -171,8 +193,28 @@ export class Preview {
   /** Show the image somewhere new straight away (while dragging), before the drawing catches up. */
   setPlace(place: Place) {
     this.place = place;
-    this.render();
+    this.interact();
   }
+
+  /** Show layers moved (or none: null) until the next drawing arrives. */
+  setGhost(g: Ghost | null) {
+    this.ghost = g;
+    this.interact();
+  }
+
+  /** Something is moving: draw from the bitmaps, at most once a frame; full quality when it stops. */
+  interact() {
+    this.fast = true;
+    clearTimeout(this.fastTimer);
+    this.fastTimer = window.setTimeout(() => { this.fast = false; this.cache = null; this.requestRender(); }, 180);
+    this.requestRender();
+  }
+
+  requestRender() {
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => { this.frame = 0; this.render(); });
+  }
+
 
   update(show: Show) {
     this.show = show;
@@ -319,6 +361,56 @@ export class Preview {
   }
   private lastEnd: [number, number] | null = null;
 
+  /** The ink (and pen-up moves) into a bitmap the size of the paper, at most ~8 Mpx. */
+  private paint(layers: (li: number) => boolean, travel: boolean): HTMLCanvasElement {
+    const d = this.drawing!;
+    const sc = Math.min(this.s, Math.sqrt(8e6 / (d.width * d.height)));
+    const cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.ceil(d.width * sc));
+    cv.height = Math.max(1, Math.ceil(d.height * sc));
+    const c = cv.getContext("2d")!;
+    c.setTransform(sc, 0, 0, -sc, 0, d.height * sc);
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    d.layers.forEach((L, li) => {
+      if (!this.ink[li] || !layers(li)) return;
+      c.strokeStyle = L.color;
+      c.fillStyle = L.color;
+      c.lineWidth = L.width;
+      c.stroke(this.ink[li]);
+      c.fill(this.dots[li]);
+    });
+    if (travel) {
+      c.strokeStyle = "rgba(190,60,40,.55)";
+      c.lineWidth = Math.max(1 / sc, 0.05);
+      c.stroke(this.trav);
+    }
+    return cv;
+  }
+
+  private drawCached(H: number) {
+    const c = this.ctx, d = this.drawing!, s = this.s, g = this.ghost;
+    const moves = (li: number) => !!g && (!g.layers || g.layers.has(li));
+    const key = `${this.built}|${g ? [...(g.layers ?? ["all"])].join(",") : "-"}|${this.show!.travel}`;
+    if (!this.cache || this.cache.key !== key) {
+      this.cache = {
+        still: this.paint((li) => !moves(li), this.show!.travel && !g),
+        moving: g ? this.paint(moves, false) : null,
+        key,
+      };
+    }
+    // paper mm with y down from the paper's top edge, in screen pixels
+    c.setTransform(s, 0, 0, s, this.ox, this.oy);
+    c.drawImage(this.cache.still, 0, 0, d.width, H);
+    if (g && this.cache.moving) {
+      const cv = H - g.cy;
+      c.translate(g.cx + g.dx, cv - g.dy);
+      c.scale(g.k, g.k);
+      c.translate(-g.cx, -cv);
+      c.drawImage(this.cache.moving, 0, 0, d.width, H);
+    }
+  }
+
   /** Crop mode: the whole image, the part cut off darkened, the crop frame and its grips. */
   private drawCrop(H: number) {
     const c = this.ctx, s = this.s, dpr = devicePixelRatio;
@@ -411,6 +503,11 @@ export class Preview {
     c.lineWidth = dpr;
     c.strokeRect(this.ox + m * s, this.oy + m * s, (d.width - 2 * m) * s, (d.height - 2 * m) * s);
     c.setLineDash([]);
+    if ((this.fast || this.ghost) && !this.marker && !this.cropState) {
+      this.drawCached(H);
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      return;
+    }
     // ink, in paper mm (Y up)
     c.setTransform(s, 0, 0, -s, this.ox, this.oy + H * s);
     c.lineCap = "round";
