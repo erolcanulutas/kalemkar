@@ -1,6 +1,7 @@
 import "./style.css";
-import { DEFAULTS, PAPERS, fitScale, paperSize, placeImage, type Settings } from "./core/settings";
-import { EXT, stats, writeGcode, writeSvg, type Stats } from "./core/output";
+import { DEFAULTS, PAPERS, drawArea, fitScale, paperSize, placeImage, type Settings } from "./core/settings";
+import { EXT, stats, writeFrame, writeGcode, writePenTest, writeSvg, type Stats } from "./core/output";
+import { INFO } from "./info";
 import type { Drawing, Place } from "./core/types";
 import { Preview, type Show } from "./preview";
 import { loadImage, loadSettings, saveImage, saveSettings } from "./store";
@@ -84,19 +85,73 @@ function changed(regen = true) {
   } else drawPreview();
 }
 
-function section(title: string, cls = ""): HTMLElement {
+function section(title: string, cls = "", info = ""): HTMLElement {
   const d = document.createElement("details");
   d.open = true;
   d.className = "sec " + cls;
-  d.innerHTML = `<summary>${title}</summary><div class="body"></div>`;
+  d.innerHTML = `<summary><span>${title}</span></summary><div class="body"></div>`;
+  const ib = infoButton(info);
+  if (ib) d.querySelector("summary span")!.append(ib);
   panel.append(d);
   return d.querySelector(".body")!;
 }
 
-function row(parent: HTMLElement, label: string, input: HTMLElement, hint = ""): HTMLElement {
+const tip = document.createElement("div");
+tip.className = "tip";
+tip.setAttribute("role", "tooltip");
+document.body.append(tip);
+let tipFor: HTMLElement | null = null;
+function showTip(b: HTMLElement) {
+  tipFor = b;
+  tip.textContent = b.dataset.info!;
+  tip.classList.add("on");
+  const r = b.getBoundingClientRect();
+  const w = Math.min(320, window.innerWidth - 16);
+  tip.style.width = `${w}px`;
+  tip.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.left - 12))}px`;
+  const below = r.bottom + 8;
+  tip.style.top = `${below}px`;
+  const h = tip.offsetHeight;
+  if (below + h > window.innerHeight - 8) tip.style.top = `${Math.max(8, r.top - h - 8)}px`;
+}
+function hideTip() {
+  tipFor = null;
+  tip.classList.remove("on");
+}
+document.addEventListener("click", (e) => { if (tipFor && !(e.target as HTMLElement).closest(".info")) hideTip(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideTip(); });
+panel.addEventListener("scroll", hideTip);
+
+/** The ⓘ button: hover or focus shows the text, click pins it. */
+function infoButton(key: string): HTMLElement | null {
+  const text = INFO[key];
+  if (!text) return null;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "info";
+  b.textContent = "i";
+  b.dataset.info = text;
+  b.setAttribute("aria-label", "About this setting");
+  b.addEventListener("mouseenter", () => showTip(b));
+  b.addEventListener("mouseleave", () => { if (!b.classList.contains("pinned")) hideTip(); });
+  b.addEventListener("focus", () => showTip(b));
+  b.addEventListener("blur", () => { b.classList.remove("pinned"); hideTip(); });
+  b.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    b.classList.toggle("pinned");
+    if (b.classList.contains("pinned")) showTip(b);
+    else hideTip();
+  });
+  return b;
+}
+
+function row(parent: HTMLElement, label: string, input: HTMLElement, hint = "", info = ""): HTMLElement {
   const r = document.createElement("label");
   r.className = "row";
   r.innerHTML = `<span class="lbl">${label}</span>`;
+  const ib = infoButton(info);
+  if (ib) r.querySelector(".lbl")!.append(ib);
   r.append(input);
   if (hint) {
     const h = document.createElement("span");
@@ -128,7 +183,7 @@ function num(parent: HTMLElement, label: string, path: string, o: { min?: number
     changed(o.regen ?? true);
   });
   updaters.push(() => { if (document.activeElement !== i) i.value = String(+get(path).toFixed(3)); });
-  return row(parent, label, wrap, o.hint);
+  return row(parent, label, wrap, o.hint, path);
 }
 
 function slider(parent: HTMLElement, label: string, path: string, min: number, max: number, step: number, fmt = (v: number) => String(v)) {
@@ -142,7 +197,7 @@ function slider(parent: HTMLElement, label: string, path: string, min: number, m
   i.addEventListener("input", () => { set(path, parseFloat(i.value)); out.textContent = fmt(+i.value); changed(); });
   i.addEventListener("dblclick", () => { set(path, path.split(".").reduce((o: any, k) => o[k], DEFAULTS)); changed(); });
   updaters.push(() => { i.value = String(get(path)); out.textContent = fmt(get(path)); });
-  return row(parent, label, wrap);
+  return row(parent, label, wrap, "", path);
 }
 
 function select(parent: HTMLElement, label: string, path: string, opts: [string, string][], o: { onSet?: () => void; regen?: boolean; hint?: string } = {}) {
@@ -155,7 +210,7 @@ function select(parent: HTMLElement, label: string, path: string, opts: [string,
     changed(o.regen ?? true);
   });
   updaters.push(() => (s.value = String(get(path))));
-  return row(parent, label, s, o.hint);
+  return row(parent, label, s, o.hint, path);
 }
 
 function check(parent: HTMLElement, label: string, path: string, o: { regen?: boolean; hint?: string } = {}) {
@@ -163,7 +218,7 @@ function check(parent: HTMLElement, label: string, path: string, o: { regen?: bo
   i.type = "checkbox";
   i.addEventListener("change", () => { set(path, i.checked); changed(o.regen ?? true); });
   updaters.push(() => (i.checked = !!get(path)));
-  const r = row(parent, label, i, o.hint);
+  const r = row(parent, label, i, o.hint, path);
   r.classList.add("row-check");
   return r;
 }
@@ -173,10 +228,10 @@ function color(parent: HTMLElement, label: string, path: string) {
   i.type = "color";
   i.addEventListener("input", () => { set(path, i.value); changed(false); });
   updaters.push(() => (i.value = get(path)));
-  return row(parent, label, i);
+  return row(parent, label, i, "", path);
 }
 
-function buttons(parent: HTMLElement, label: string, list: [string, () => void, string?][]) {
+function buttons(parent: HTMLElement, label: string, list: [string, () => void, string?][], info = "") {
   const wrap = document.createElement("span");
   wrap.className = "btns";
   for (const [text, fn, title] of list) {
@@ -188,7 +243,7 @@ function buttons(parent: HTMLElement, label: string, list: [string, () => void, 
     b.addEventListener("click", (e) => { e.preventDefault(); fn(); changed(); });
     wrap.append(b);
   }
-  return row(parent, label, wrap);
+  return row(parent, label, wrap, "", info);
 }
 
 // ---------- panel ----------
@@ -204,7 +259,7 @@ function buttons(parent: HTMLElement, label: string, list: [string, () => void, 
     ["Fit", () => { S.image.scale = imgW ? fitScale(S, imgW, imgH, false) : 100; S.image.dx = S.image.dy = 0; }, "whole image inside the margins"],
     ["Fill", () => { S.image.scale = imgW ? fitScale(S, imgW, imgH, true) : 100; S.image.dx = S.image.dy = 0; }, "cover the whole area; the rest is cut at the margins"],
     ["Centre", () => { S.image.dx = S.image.dy = 0; }],
-  ]);
+  ], "fit");
   num(b, "Move X", "image.dx", { step: 1, unit: "mm", hint: "from the paper's centre; or use Move image on the preview" });
   num(b, "Move Y", "image.dy", { step: 1, unit: "mm" });
   slider(b, "Rotate", "image.rot", -180, 180, 1, (v) => `${v}°`);
@@ -239,7 +294,7 @@ function buttons(parent: HTMLElement, label: string, list: [string, () => void, 
   num(b, "Margin", "paper.margin", { min: 0, max: 500, unit: "mm" });
 }
 {
-  const b = section("Style");
+  const b = section("Style", "", "style");
   const pick = document.createElement("div");
   pick.className = "styles";
   const styles: [Settings["style"], string, string][] = [
@@ -313,6 +368,7 @@ function buttons(parent: HTMLElement, label: string, list: [string, () => void, 
   check(b, "Circles as arcs", "machine.arcs", { hint: "G2 full circles: much smaller files", regen: false });
   num(b, "Work area X", "machine.workX", { min: 0, max: 10000, unit: "mm", hint: "0 = don't check", regen: false });
   num(b, "Work area Y", "machine.workY", { min: 0, max: 10000, unit: "mm", regen: false });
+  num(b, "Pause every", "machine.pauseMin", { min: 0, max: 1000, step: 5, unit: "min", hint: "M0 to check the pen; 0 = never", regen: false });
   const reset = document.createElement("button");
   reset.className = "btn small ghost";
   reset.textContent = "Reset all settings";
@@ -322,6 +378,24 @@ function buttons(parent: HTMLElement, label: string, list: [string, () => void, 
     changed();
   });
   b.append(reset);
+}
+
+{
+  const b = section("Before you draw");
+  const p = document.createElement("p");
+  p.className = "note";
+  p.textContent = "Two small G-code files to run first, with the same settings as the drawing.";
+  b.append(p);
+  buttons(b, "Frame", [["Download air run", () => {
+    if (!result) return;
+    download(writeFrame(result.drawing, S, `Kalemkar - frame - ${baseName()}`), `${baseName()}-frame.${EXT[S.machine.dialect]}`, "text/plain");
+  }]], "frame");
+  buttons(b, "Pen pressure", [["Download test", () => {
+    const { w, h } = paperSize(S);
+    const t = writePenTest(S, drawArea(S), { width: w, height: h }, "Kalemkar - pen pressure test");
+    download(t.text, `pen-test.${EXT[S.machine.dialect]}`, "text/plain");
+  }]], "pentest");
+  num(b, "Test step", "machine.testStep", { min: 0.05, max: 2, step: 0.05, unit: "mm", regen: false });
 }
 
 // ---------- image ----------
@@ -451,11 +525,13 @@ function renderStats() {
       warn.push(`The paper (${+w.toFixed(1)} × ${+h.toFixed(1)} mm) is bigger than the work area${fitsTurned ? ": turn it to the other orientation." : "."}`);
     }
     if (m.zUp <= m.zDown) warn.push("Pen up Z must be above pen down Z.");
+    if (m.zDown + 3 * m.testStep >= m.zUp) warn.push("The pen-pressure test's lightest line would be above Pen up Z: use a smaller test step.");
     if (S.style === "halftone" && S.halftone.cell < S.pen.width * 2) warn.push("Cells under twice the pen width leave little room for tone.");
     const p = result!.place;
     $("stats").innerHTML = `
       <span><b>${fmtTime(st.seconds)}</b> estimated</span>
       <span><b>${st.lifts.toLocaleString()}</b> pen-downs</span>
+      ${st.pauses ? `<span><b>${st.pauses}</b> pauses</span>` : ""}
       <span><b>${fmtLen(st.drawMm)}</b> drawn</span>
       <span><b>${fmtLen(st.travelMm)}</b> pen-up travel</span>
       <span>Paper <b>${+w.toFixed(1)} × ${+h.toFixed(1)}</b> mm · image <b>${p.w.toFixed(0)} × ${p.h.toFixed(0)}</b> mm</span>

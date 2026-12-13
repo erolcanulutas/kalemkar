@@ -34,6 +34,8 @@ export interface Settings {
     park: "origin" | "stay";
     workX: number; // machine work area, 0 = don't check
     workY: number;
+    pauseMin: number; // M0 pause about every this many minutes, 0 = never
+    testStep: number; // Z step between the lines of the pen-pressure test
   };
 }
 
@@ -58,6 +60,8 @@ export const DEFAULTS: Settings = {
     park: "origin",
     workX: 0,
     workY: 0,
+    pauseMin: 0,
+    testStep: 0.25,
   },
 };
 

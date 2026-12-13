@@ -109,9 +109,11 @@ export function squiggle(t: Tone, s: Settings): Item[] {
   const p = s.squiggle;
   const spacing = Math.max(p.spacing, s.pen.width);
   const amp = Math.max(0, spacing / 2 - s.pen.width / 2) * 0.95;
-  const minW = Math.max(0.2, Math.min(p.minWave, p.maxWave));
-  const maxW = Math.max(minW, p.maxWave);
-  const st = Math.min(0.2, minW / 10);
+  // Wavelengths in black and in white, as given (white may even be the shorter one).
+  // The frequency (1 / wavelength) is what blends with the tone, so dark greys stay close
+  // to the black setting; blending the wavelengths let the white setting pull them along.
+  const fBlack = 1 / Math.max(0.2, p.minWave), fWhite = 1 / Math.max(0.2, p.maxWave);
+  const st = Math.min(0.2, 1 / Math.max(fBlack, fWhite) / 10);
   const items: Item[] = [];
   const b = t.bounds!;
   const ax = t.place.cx, ay = t.place.cy;
@@ -127,7 +129,7 @@ export function squiggle(t: Tone, s: Settings): Item[] {
       const inside = t.inside(g.x, g.y);
       const d = inside ? t.avg(g.x, g.y, spacing / 2) : 0;
       if (!inside || (p.liftInWhite && d < 0.03)) { flush(); continue; }
-      phase += (2 * Math.PI * st) / (maxW + (minW - maxW) * d);
+      phase += 2 * Math.PI * st * (fWhite + (fBlack - fWhite) * d);
       const off = amp * d * Math.sin(phase);
       (cur ??= []).push(g.x + g.nx * off, g.y + g.ny * off);
     }

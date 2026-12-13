@@ -44,74 +44,216 @@ export interface Stats {
   drawMm: number;
   travelMm: number;
   seconds: number;
+  pauses: number;
 }
 
-export function stats(d: Drawing, s: Settings): Stats {
+function itemEnds(it: Item): [number, number, number, number] {
+  return it.kind === "line"
+    ? [it.pts[0], it.pts[1], it.pts[it.pts.length - 2], it.pts[it.pts.length - 1]]
+    : [it.cx + it.r[0], it.cy, it.cx + it.r[it.r.length - 1], it.cy];
+}
+
+/** Seconds for each item: the travel to it, pen down, drawing, pen up. */
+function itemTimes(d: Drawing, s: Settings): { t: number[]; drawMm: number; travelMm: number } {
   const m = s.machine;
   const z = Math.abs(m.zUp - m.zDown);
+  const lift = z / m.zFeed + z / m.rapid;
+  const t: number[] = [];
   let drawMm = 0, travelMm = 0, px = 0, py = 0;
   for (const it of d.items) {
-    const [sx, sy, ex, ey] = it.kind === "line"
-      ? [it.pts[0], it.pts[1], it.pts[it.pts.length - 2], it.pts[it.pts.length - 1]]
-      : [it.cx + it.r[0], it.cy, it.cx + it.r[it.r.length - 1], it.cy];
-    travelMm += Math.hypot(sx - px, sy - py);
-    drawMm += itemLength(it);
+    const [sx, sy, ex, ey] = itemEnds(it);
+    const tr = Math.hypot(sx - px, sy - py), dr = itemLength(it);
+    travelMm += tr;
+    drawMm += dr;
+    t.push(60 * (tr / m.rapid + dr / m.feed + lift));
     px = ex; py = ey;
   }
   if (m.park === "origin") travelMm += Math.hypot(px, py);
-  const lifts = d.items.length;
-  const seconds = 60 * (drawMm / m.feed + travelMm / m.rapid + lifts * (z / m.zFeed + z / m.rapid));
-  return { items: d.items.length, lifts, drawMm, travelMm, seconds };
+  return { t, drawMm, travelMm };
+}
+
+/** Indices of the items after which the program pauses (M0). */
+function pausePoints(t: number[], everyMin: number): Set<number> {
+  const out = new Set<number>();
+  if (!(everyMin > 0)) return out;
+  let acc = 0;
+  for (let i = 0; i < t.length - 1; i++) {
+    acc += t[i];
+    if (acc >= everyMin * 60) { out.add(i); acc = 0; }
+  }
+  return out;
+}
+
+export function stats(d: Drawing, s: Settings): Stats {
+  const { t, drawMm, travelMm } = itemTimes(d, s);
+  const back = s.machine.park === "origin" && d.items.length ? (60 * Math.hypot(...itemEnds(d.items[d.items.length - 1]).slice(2) as [number, number])) / s.machine.rapid : 0;
+  const seconds = t.reduce((a, b) => a + b, 0) + back;
+  return { items: d.items.length, lifts: d.items.length, drawMm, travelMm, seconds, pauses: pausePoints(t, s.machine.pauseMin).size };
+}
+
+const nl = (s: Settings) => (s.machine.dialect === "mach3" ? "\r\n" : "\n");
+const clean = (t: string) => t.replace(/[()]/g, " ").replace(/[^\x20-\x7E]/g, "?");
+
+/** Program start: comments, modes, pen up. */
+function header(s: Settings, d: { width: number; height: number }, title: string, notes: string[]): string[] {
+  const m = s.machine;
+  return [
+    `(${clean(title)})`,
+    `(Paper ${n(d.width)} x ${n(d.height)} mm, X0 Y0 = ${m.origin === "center" ? "paper centre" : "bottom-left corner of the paper"})`,
+    `(Z0 = pen tip touching the paper. Pen down Z${n(m.zDown)}, pen up Z${n(m.zUp)})`,
+    ...notes.map((t) => `(${clean(t)})`),
+    "G21",
+    "G90",
+    "G17",
+    ...(m.arcs ? ["G91.1"] : []),
+    "G94",
+    `G0 Z${n(m.zUp)}`,
+  ];
+}
+
+/** Writes moves in paper mm, shifted to the chosen origin, with modal feeds. */
+class Writer {
+  L: string[];
+  private lastF = 0;
+  private ox: number;
+  private oy: number;
+  constructor(private s: Settings, d: { width: number; height: number }, head: string[]) {
+    this.L = head;
+    this.ox = s.machine.origin === "center" ? d.width / 2 : 0;
+    this.oy = s.machine.origin === "center" ? d.height / 2 : 0;
+  }
+  X = (x: number) => n(x - this.ox);
+  Y = (y: number) => n(y - this.oy);
+  F(f: number) {
+    if (f === this.lastF) return "";
+    this.lastF = f;
+    return ` F${n(f)}`;
+  }
+  rapid(x: number, y: number) { this.L.push(`G0 X${this.X(x)} Y${this.Y(y)}`); }
+  line(x: number, y: number, f = this.s.machine.feed) { this.L.push(`G1 X${this.X(x)} Y${this.Y(y)}${this.F(f)}`); }
+  circle(cx: number, cy: number, r: number) {
+    const m = this.s.machine;
+    if (m.arcs) this.L.push(`G2 X${this.X(cx + r)} Y${this.Y(cy)} I${n(-r)} J0${this.F(m.feed)}`);
+    else {
+      const q = circlePts(cx, cy, r);
+      for (let k = 2; k < q.length; k += 2) this.line(q[k], q[k + 1]);
+    }
+  }
+  down(z = this.s.machine.zDown) { this.L.push(`G1 Z${n(z)}${this.F(this.s.machine.zFeed)}`); }
+  up() { this.L.push(`G0 Z${n(this.s.machine.zUp)}`); }
+  end() {
+    if (this.s.machine.park === "origin") this.L.push("G0 X0 Y0");
+    this.L.push("M30");
+    const e = nl(this.s);
+    return this.L.join(e) + e;
+  }
 }
 
 export function writeGcode(d: Drawing, s: Settings, title: string): string {
   const m = s.machine;
-  const ox = m.origin === "center" ? d.width / 2 : 0;
-  const oy = m.origin === "center" ? d.height / 2 : 0;
-  const X = (x: number) => n(x - ox), Y = (y: number) => n(y - oy);
-  const L: string[] = [];
   const st = stats(d, s);
-  const clean = (t: string) => t.replace(/[()]/g, " ").replace(/[^\x20-\x7E]/g, "?");
-  L.push(`(${clean(title)})`);
-  L.push(`(Paper ${n(d.width)} x ${n(d.height)} mm, X0 Y0 = ${m.origin === "center" ? "paper centre" : "bottom-left corner of the paper"})`);
-  L.push(`(Z0 = pen tip touching the paper. Pen down Z${n(m.zDown)}, pen up Z${n(m.zUp)})`);
-  L.push(`(Pen ${n(s.pen.width)} mm, ${st.items} pen-downs, about ${Math.round(st.seconds / 60)} min)`);
-  L.push("G21");
-  L.push("G90");
-  L.push("G17");
-  if (m.arcs) L.push("G91.1");
-  L.push("G94");
-  L.push(`G0 Z${n(m.zUp)}`);
-  let lastF = 0;
-  const F = (f: number) => (f !== lastF ? ((lastF = f), ` F${n(f)}`) : "");
-  const down = () => L.push(`G1 Z${n(m.zDown)}${F(m.zFeed)}`);
-  const up = () => L.push(`G0 Z${n(m.zUp)}`);
-  for (const it of d.items) {
+  const { t } = itemTimes(d, s);
+  const pauses = pausePoints(t, m.pauseMin);
+  const notes = [`Pen ${n(s.pen.width)} mm, ${st.items} pen-downs, about ${Math.round(st.seconds / 60)} min`];
+  if (pauses.size) notes.push(`${pauses.size} M0 pauses to check the pen, then Cycle Start`);
+  const w = new Writer(s, d, header(s, d, title, notes));
+  let pauseNo = 0;
+  d.items.forEach((it, i) => {
     if (it.kind === "line") {
       const p = it.pts;
-      L.push(`G0 X${X(p[0])} Y${Y(p[1])}`);
-      down();
-      for (let i = 2; i < p.length; i += 2) L.push(`G1 X${X(p[i])} Y${Y(p[i + 1])}${F(m.feed)}`);
-      up();
-      continue;
+      w.rapid(p[0], p[1]);
+      w.down();
+      for (let k = 2; k < p.length; k += 2) w.line(p[k], p[k + 1]);
+    } else {
+      const { cx, cy, r } = it;
+      w.rapid(cx + r[0], cy);
+      w.down();
+      r.forEach((rr, k) => {
+        if (k) w.line(cx + rr, cy);
+        if (rr > 0) w.circle(cx, cy, rr);
+      });
     }
-    const { cx, cy, r } = it;
-    L.push(`G0 X${X(cx + r[0])} Y${Y(cy)}`);
-    down();
-    r.forEach((rr, i) => {
-      if (i) L.push(`G1 X${X(cx + rr)} Y${Y(cy)}${F(m.feed)}`);
-      if (rr <= 0) return;
-      if (m.arcs) L.push(`G2 X${X(cx + rr)} Y${Y(cy)} I${n(-rr)} J0${F(m.feed)}`);
-      else {
-        const q = circlePts(cx, cy, rr);
-        for (let k = 2; k < q.length; k += 2) L.push(`G1 X${X(q[k])} Y${Y(q[k + 1])}${F(m.feed)}`);
+    w.up();
+    if (pauses.has(i)) {
+      pauseNo++;
+      w.L.push(`G0 Z${n(m.zUp + 10)}`);
+      w.L.push(`(Pause ${pauseNo} of ${pauses.size}: check or change the pen, then Cycle Start)`);
+      w.L.push("M0");
+    }
+  });
+  return w.end();
+}
+
+/** The drawing's extents (mm), or null if it is empty. */
+export function extents(d: Drawing): { x0: number; y0: number; x1: number; y1: number } | null {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const it of d.items) {
+    if (it.kind === "line") {
+      for (let i = 0; i < it.pts.length; i += 2) {
+        x0 = Math.min(x0, it.pts[i]); x1 = Math.max(x1, it.pts[i]);
+        y0 = Math.min(y0, it.pts[i + 1]); y1 = Math.max(y1, it.pts[i + 1]);
       }
-    });
-    up();
+    } else {
+      const R = Math.max(...it.r);
+      x0 = Math.min(x0, it.cx - R); x1 = Math.max(x1, it.cx + R);
+      y0 = Math.min(y0, it.cy - R); y1 = Math.max(y1, it.cy + R);
+    }
   }
-  if (m.park === "origin") L.push("G0 X0 Y0");
-  L.push("M30");
-  return L.join(m.dialect === "mach3" ? "\r\n" : "\n") + (m.dialect === "mach3" ? "\r\n" : "\n");
+  return x1 >= x0 ? { x0, y0, x1, y1 } : null;
+}
+
+/**
+ * Air run: with the pen up, go round the drawing's extents at drawing feed, stopping at
+ * each corner (M0) so the pen tip can be checked against the paper. Nothing is drawn.
+ */
+export function writeFrame(d: Drawing, s: Settings, title: string): string {
+  const e = extents(d) ?? { x0: 0, y0: 0, x1: d.width, y1: d.height };
+  const w = new Writer(s, d, header(s, d, title, [
+    `Frame of the drawing: ${n(e.x1 - e.x0)} x ${n(e.y1 - e.y0)} mm, pen up the whole time`,
+    "Stops at each corner: look where the pen tip is, then Cycle Start",
+  ]));
+  const pts: [number, number, string][] = [[e.x0, e.y0, "bottom-left"], [e.x1, e.y0, "bottom-right"], [e.x1, e.y1, "top-right"], [e.x0, e.y1, "top-left"]];
+  w.rapid(pts[0][0], pts[0][1]);
+  pts.forEach(([x, y, name], i) => {
+    if (i) w.line(x, y);
+    w.L.push(`(Corner: ${name})`);
+    w.L.push("M0");
+  });
+  w.line(pts[0][0], pts[0][1]);
+  return w.end();
+}
+
+/**
+ * Pen-pressure test: seven short lines, each a little deeper than the one before, round
+ * the current pen-down Z. Each line has a small circle at its end and 1-7 dots at its
+ * start, so you can tell them apart. Drawn at the bottom-left of the drawing area.
+ */
+export function writePenTest(s: Settings, area: { x0: number; y0: number }, paper: { width: number; height: number }, title: string): { text: string; zs: number[] } {
+  const m = s.machine;
+  const step = Math.max(0.05, m.testStep);
+  const zs = Array.from({ length: 7 }, (_, k) => m.zDown + (3 - k) * step);
+  const notes = [
+    "Pen-pressure test: 7 lines, 1 dot = lightest, 7 dots = deepest",
+    ...zs.map((z, k) => `Line ${k + 1}: Z${n(z)}${k === 3 ? " (current pen down)" : ""}`),
+    "Pick the lightest line that is solid all along and the circle closes, set it as Pen down Z",
+  ];
+  const w = new Writer(s, paper, header(s, paper, title, notes));
+  const x = area.x0 + 5, len = 30, gap = 7;
+  zs.forEach((z, k) => {
+    const y = area.y0 + 5 + k * gap;
+    for (let dot = 0; dot <= k; dot++) {
+      w.rapid(x + dot * 1.5, y + 3.5);
+      w.down(z);
+      w.up();
+    }
+    w.rapid(x, y);
+    w.down(z);
+    w.line(x + len, y);
+    w.line(x + len + 3, y);
+    w.circle(x + len, y, 3); // ends where it starts, on the right of the circle
+    w.up();
+  });
+  return { text: w.end(), zs };
 }
 
 export function writeSvg(d: Drawing, s: Settings): string {

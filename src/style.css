@@ -272,3 +272,40 @@ input[type="color"] { width: 44px; height: 26px; padding: 0 2px; border: 1px sol
   .panel { border-right: 0; }
   .brand .sub { display: none; }
 }
+
+/* ---------- info tips ---------- */
+
+.lbl { display: inline-flex; align-items: center; gap: 5px; }
+.sec > summary > span { display: inline-flex; align-items: center; gap: 7px; }
+.info {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--ink-3);
+  font: italic 600 10px/13px var(--serif);
+  text-align: center;
+  cursor: help;
+}
+.info:hover, .info.pinned { border-color: var(--indigo); color: var(--indigo); background: var(--indigo-soft); }
+.tip {
+  position: fixed;
+  z-index: 50;
+  padding: 9px 12px;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--indigo);
+  border-radius: var(--r);
+  background: var(--card);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+  box-shadow: 0 6px 20px rgba(35, 28, 21, 0.18);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s;
+  pointer-events: none;
+}
+.tip.on { opacity: 1; visibility: visible; }

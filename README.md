@@ -19,7 +19,11 @@ pen (*kalem*); a *kalemkâr* is the artist who does it. Sister project of
       paper presets from A5 to 70×100 posters or a custom size
 - [x] Outline style (tone contours or edges); squiggle along lines, a spiral or circles;
       place the image freely: scale up to 400 %, move, turn, mirror, run off the paper
-- [ ] More styles: stippling, TSP art
+- [x] ⓘ help on every setting; *Before you draw*: an air-run frame file (pen up, stops
+      at each corner) and a pen-pressure test (7 lines round Pen down Z); optional M0
+      pauses every N minutes to check the pen
+- [ ] Stacked styles (e.g. outline + hatching on one sheet), several pens / colours
+- [ ] More styles: stippling, TSP art; drawing animation; saved presets
 - [ ] Multiple pens / colors
 
 See [PLAN.md](PLAN.md) for the design.
@@ -37,6 +41,9 @@ the margins. **G-code** draws it with the pen on Z:
 - Pen down is a feed move to *Pen down Z* (default −0.5 mm, a little pressure on a
   spring-loaded holder); pen up is a rapid to *Pen up Z* (default 2 mm).
 - Halftone dots are filled with concentric full circles (G2), so files stay small.
+- **Before you draw** gives two short files: a frame run (the pen stays up and goes
+  round the drawing, stopping at each corner) and a pen-pressure test (seven lines
+  at seven depths round your Pen down Z; pick the lightest solid one).
 
 | Style | What it draws |
 |---|---|
