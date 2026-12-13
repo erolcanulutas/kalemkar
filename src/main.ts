@@ -1,5 +1,5 @@
 import "./style.css";
-import { DEFAULTS, PAPERS, paperSize, type Settings } from "./core/settings";
+import { DEFAULTS, PAPERS, fitScale, paperSize, placeImage, type Settings } from "./core/settings";
 import { EXT, stats, writeGcode, writeSvg, type Stats } from "./core/output";
 import type { Drawing, Place } from "./core/types";
 import { Preview, type Show } from "./preview";
@@ -16,7 +16,6 @@ app.innerHTML = `
   <header class="top">
     <div class="brand"><span class="mark"></span><h1>Kalemkâr</h1><span class="sub">pen-plotter art for CNC</span></div>
     <div class="actions">
-      <label class="btn">Open image<input id="file" type="file" accept="image/*" hidden /></label>
       <button class="btn" id="dl-svg">SVG</button>
       <button class="btn primary" id="dl-gcode">G-code</button>
     </div>
@@ -30,6 +29,7 @@ app.innerHTML = `
       <label class="chk"><input type="checkbox" id="v-image" /> Image</label>
       <label class="chk"><input type="checkbox" id="v-travel" /> Pen-up moves</label>
       <label class="scrub">Progress <input type="range" id="v-upto" min="0" max="1000" value="1000" /></label>
+      <button class="btn small" id="v-move" title="Drag to move the image, wheel to scale it (or hold Shift)">Move image</button>
       <button class="btn small" id="v-fit">Fit</button>
     </div>
   </section>
@@ -37,7 +37,29 @@ app.innerHTML = `
 `;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const panel = $("panel");
-const preview = new Preview($<HTMLCanvasElement>("cv"));
+const preview = new Preview($<HTMLCanvasElement>("cv"), {
+  move(dx, dy) {
+    S.image.dx += dx;
+    S.image.dy += dy;
+    livePlace();
+  },
+  scale(f) {
+    S.image.scale = Math.min(1000, Math.max(5, S.image.scale * f));
+    livePlace();
+  },
+  done() {
+    changed();
+  },
+});
+/** Move the image frame in the preview at once; the drawing follows when the worker is done. */
+function livePlace() {
+  if (!imgW) return;
+  updaters.forEach((u) => u());
+  preview.setPlace(placeImage(S, imgW, imgH));
+  saveSettings(S);
+  clearTimeout(regenTimer);
+  regenTimer = window.setTimeout(run, 150);
+}
 
 // ---------- form helpers ----------
 
@@ -154,15 +176,47 @@ function color(parent: HTMLElement, label: string, path: string) {
   return row(parent, label, i);
 }
 
+function buttons(parent: HTMLElement, label: string, list: [string, () => void, string?][]) {
+  const wrap = document.createElement("span");
+  wrap.className = "btns";
+  for (const [text, fn, title] of list) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn small";
+    b.textContent = text;
+    if (title) b.title = title;
+    b.addEventListener("click", (e) => { e.preventDefault(); fn(); changed(); });
+    wrap.append(b);
+  }
+  return row(parent, label, wrap);
+}
+
 // ---------- panel ----------
 
 {
   const b = section("Image");
-  const info = document.createElement("p");
-  info.className = "note";
-  info.id = "img-info";
-  b.append(info);
-  slider(b, "Size", "image.scale", 10, 100, 1, (v) => `${v}%`);
+  const open = document.createElement("label");
+  open.className = "open";
+  open.innerHTML = `<input id="file" type="file" accept="image/*" hidden /><b>Open image…</b><span id="img-info">or drop one on the preview</span>`;
+  b.append(open);
+  slider(b, "Size", "image.scale", 10, 400, 1, (v) => `${Math.round(v)}%`);
+  buttons(b, "", [
+    ["Fit", () => { S.image.scale = imgW ? fitScale(S, imgW, imgH, false) : 100; S.image.dx = S.image.dy = 0; }, "whole image inside the margins"],
+    ["Fill", () => { S.image.scale = imgW ? fitScale(S, imgW, imgH, true) : 100; S.image.dx = S.image.dy = 0; }, "cover the whole area; the rest is cut at the margins"],
+    ["Centre", () => { S.image.dx = S.image.dy = 0; }],
+  ]);
+  num(b, "Move X", "image.dx", { step: 1, unit: "mm", hint: "from the paper's centre; or use Move image on the preview" });
+  num(b, "Move Y", "image.dy", { step: 1, unit: "mm" });
+  slider(b, "Rotate", "image.rot", -180, 180, 1, (v) => `${v}°`);
+  buttons(b, "", [
+    ["⟲ 90°", () => { S.image.rot = ((S.image.rot + 90 + 540) % 360) - 180; }],
+    ["⟳ 90°", () => { S.image.rot = ((S.image.rot - 90 + 540) % 360) - 180; }],
+    ["0°", () => { S.image.rot = 0; }],
+  ]);
+  check(b, "Mirror", "image.flip");
+}
+{
+  const b = section("Tone");
   slider(b, "Brightness", "image.brightness", -100, 100, 1);
   slider(b, "Contrast", "image.contrast", -100, 100, 1);
   slider(b, "Gamma", "image.gamma", 0.3, 3, 0.05, (v) => v.toFixed(2));
@@ -192,6 +246,7 @@ function color(parent: HTMLElement, label: string, path: string) {
     ["halftone", "Halftone", "Dots on a grid, bigger where darker"],
     ["hatch", "Hatching", "Straight lines, crossing where darker"],
     ["squiggle", "Squiggle", "Wavy lines, stronger where darker"],
+    ["outline", "Outline", "Contour lines or the image's edges"],
   ];
   for (const [id, name, desc] of styles) {
     const btn = document.createElement("button");
@@ -215,16 +270,29 @@ function color(parent: HTMLElement, label: string, path: string) {
   num(hh, "Angle", "hatch.angle", { min: -180, max: 180, step: 1, unit: "°" });
   num(hh, "Shortest line", "hatch.minLen", { min: 0, max: 50, step: 0.1, unit: "mm" });
   const sq = document.createElement("div");
+  select(sq, "Path", "squiggle.path", [["lines", "Straight lines"], ["spiral", "Spiral from the centre"], ["circles", "Circles round the centre"]]);
+  const sqAngle = num(sq, "Direction", "squiggle.angle", { min: -180, max: 180, step: 1, unit: "°" });
+  const sqDirs = buttons(sq, "", [["—", () => { S.squiggle.angle = 0; }, "horizontal"], ["|", () => { S.squiggle.angle = 90; }, "vertical"], ["/", () => { S.squiggle.angle = 45; }, "45°"], ["\\", () => { S.squiggle.angle = -45; }, "−45°"]]);
   num(sq, "Line spacing", "squiggle.spacing", { min: 0.3, max: 30, step: 0.1, unit: "mm" });
-  num(sq, "Angle", "squiggle.angle", { min: -180, max: 180, step: 1, unit: "°" });
   num(sq, "Wave in black", "squiggle.minWave", { min: 0.2, max: 50, step: 0.1, unit: "mm", hint: "wavelength in the darkest parts" });
   num(sq, "Wave in white", "squiggle.maxWave", { min: 0.2, max: 100, step: 0.1, unit: "mm" });
   check(sq, "Lift in white", "squiggle.liftInWhite", { hint: "no flat lines through empty areas" });
-  b.append(ht, hh, sq);
+  const ol = document.createElement("div");
+  select(ol, "Lines", "outline.mode", [["levels", "Contours of tone (like a map)"], ["edges", "Edges of shapes"]]);
+  const olLevels = num(ol, "Levels", "outline.levels", { min: 1, max: 20, step: 1, hint: "one line per tone step" });
+  const olEdges = num(ol, "Edge amount", "outline.edges", { min: 1, max: 60, step: 1, unit: "%", hint: "more finds fainter edges" });
+  num(ol, "Smoothing", "outline.smooth", { min: 0, max: 10, step: 0.1, unit: "mm", hint: "blurs the image first: fewer, calmer lines" });
+  num(ol, "Detail", "outline.detail", { min: 0.1, max: 5, step: 0.05, unit: "mm", hint: "grid step; smaller follows the image closer" });
+  num(ol, "Shortest line", "outline.minLen", { min: 0, max: 100, step: 0.5, unit: "mm" });
+  b.append(ht, hh, sq, ol);
   updaters.push(() => {
     ht.hidden = S.style !== "halftone";
     hh.hidden = S.style !== "hatch";
     sq.hidden = S.style !== "squiggle";
+    ol.hidden = S.style !== "outline";
+    sqAngle.hidden = sqDirs.hidden = S.squiggle.path !== "lines";
+    olLevels.hidden = S.outline.mode !== "levels";
+    olEdges.hidden = S.outline.mode !== "edges";
   });
 }
 {
@@ -262,6 +330,8 @@ const worker = new Gen();
 let runId = 0;
 let imgBitmap: ImageBitmap | HTMLCanvasElement | null = null;
 let imgName = "";
+let imgW = 0;
+let imgH = 0;
 let result: { drawing: Drawing; place: Place; stats: Stats; ms: number } | null = null;
 
 async function useImage(src: Blob | HTMLCanvasElement, name: string) {
@@ -283,6 +353,8 @@ async function useImage(src: Blob | HTMLCanvasElement, name: string) {
     lum[i] = lum[i] ** (1 / 2.2);
   }
   worker.postMessage({ type: "image", lum, w, h }, [lum.buffer]);
+  imgW = w;
+  imgH = h;
   imgBitmap = bmp;
   imgName = name;
   $("img-info").textContent = `${name} · ${bmp.width}×${bmp.height} px`;
@@ -399,6 +471,12 @@ $<HTMLInputElement>("v-upto").addEventListener("input", (e) => {
 $<HTMLInputElement>("v-travel").addEventListener("change", (e) => { view.travel = (e.target as HTMLInputElement).checked; preview.update(showOpts()); });
 $<HTMLInputElement>("v-image").addEventListener("change", (e) => { view.image = (e.target as HTMLInputElement).checked; preview.update(showOpts()); });
 $("v-fit").addEventListener("click", () => preview.fit());
+$("v-move").addEventListener("click", () => {
+  preview.moveMode = !preview.moveMode;
+  $("v-move").classList.toggle("on", preview.moveMode);
+  stage.classList.toggle("moving", preview.moveMode);
+  preview.render();
+});
 
 // ---------- downloads ----------
 

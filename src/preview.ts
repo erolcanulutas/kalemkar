@@ -1,5 +1,6 @@
-// Real-scale preview of the paper and the pen paths. Wheel zooms to the pointer,
-// drag pans, double-click fits.
+// Real-scale preview of the paper and the pen paths. Wheel zooms to the pointer, drag pans,
+// double-click fits. In move mode (or with Shift held) dragging moves the image and the
+// wheel scales it.
 
 import type { Drawing, Place } from "./core/types";
 
@@ -10,6 +11,12 @@ export interface Show {
   travel: boolean;
   image: boolean;
   margin: number;
+}
+
+export interface MoveHooks {
+  move(dxMm: number, dyMm: number): void;
+  scale(factor: number): void;
+  done(): void;
 }
 
 export class Preview {
@@ -26,12 +33,20 @@ export class Preview {
   private dots = new Path2D();
   private trav = new Path2D();
   private builtFor = "";
+  moveMode = false;
 
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(private canvas: HTMLCanvasElement, private hooks: MoveHooks) {
     this.ctx = canvas.getContext("2d")!;
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement!);
+    let wheelTimer = 0;
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
+      if (this.moveMode || e.shiftKey) {
+        this.hooks.scale(Math.exp(-(e.deltaY || e.deltaX) * 0.001));
+        clearTimeout(wheelTimer);
+        wheelTimer = window.setTimeout(() => this.hooks.done(), 250);
+        return;
+      }
       const r = canvas.getBoundingClientRect();
       const mx = (e.clientX - r.left) * devicePixelRatio, my = (e.clientY - r.top) * devicePixelRatio;
       const k = Math.exp(-e.deltaY * 0.0015);
@@ -40,16 +55,27 @@ export class Preview {
       this.s *= k;
       this.render();
     }, { passive: false });
-    let drag: { x: number; y: number } | null = null;
-    canvas.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
+    let drag: { x: number; y: number; image: boolean } | null = null;
+    canvas.addEventListener("pointerdown", (e) => {
+      drag = { x: e.clientX, y: e.clientY, image: this.moveMode || e.shiftKey };
+      canvas.setPointerCapture(e.pointerId);
+    });
     canvas.addEventListener("pointermove", (e) => {
       if (!drag) return;
-      this.ox += (e.clientX - drag.x) * devicePixelRatio;
-      this.oy += (e.clientY - drag.y) * devicePixelRatio;
-      drag = { x: e.clientX, y: e.clientY };
-      this.render();
+      const dx = (e.clientX - drag.x) * devicePixelRatio, dy = (e.clientY - drag.y) * devicePixelRatio;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      if (drag.image) this.hooks.move(dx / this.s, -dy / this.s);
+      else {
+        this.ox += dx;
+        this.oy += dy;
+        this.render();
+      }
     });
-    canvas.addEventListener("pointerup", () => (drag = null));
+    canvas.addEventListener("pointerup", () => {
+      if (drag?.image) this.hooks.done();
+      drag = null;
+    });
     canvas.addEventListener("dblclick", () => this.fit());
   }
 
@@ -62,6 +88,12 @@ export class Preview {
     this.builtFor = "";
     if (sizeChanged || !this.fitted) this.fit();
     else this.render();
+  }
+
+  /** Show the image somewhere new straight away (while dragging), before the drawing catches up. */
+  setPlace(place: Place) {
+    this.place = place;
+    this.render();
   }
 
   update(show: Show) {
@@ -123,6 +155,7 @@ export class Preview {
 
   render() {
     const c = this.ctx, d = this.drawing, sh = this.show;
+    const dpr = devicePixelRatio;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, this.canvas.width, this.canvas.height);
     if (!d || !sh) return;
@@ -133,17 +166,29 @@ export class Preview {
     c.fillRect(this.ox + 4, this.oy + 6, d.width * s, d.height * s);
     c.fillStyle = "#fffdf8";
     c.fillRect(this.ox, this.oy, d.width * s, d.height * s);
-    if (sh.image && this.img && this.place) {
+    // the image as placed: faint picture (optional) and its frame, which may run off the paper
+    if (this.place) {
       const p = this.place;
-      c.globalAlpha = 0.28;
-      c.drawImage(this.img, this.ox + p.x * s, this.oy + (H - p.y - p.h) * s, p.w * s, p.h * s);
-      c.globalAlpha = 1;
+      c.save();
+      c.translate(this.ox + p.cx * s, this.oy + (H - p.cy) * s);
+      c.rotate((-p.rot * Math.PI) / 180);
+      if (p.flip) c.scale(-1, 1);
+      if (sh.image && this.img) {
+        c.globalAlpha = 0.28;
+        c.drawImage(this.img, (-p.w / 2) * s, (-p.h / 2) * s, p.w * s, p.h * s);
+        c.globalAlpha = 1;
+      }
+      c.setLineDash([6 * dpr, 4 * dpr]);
+      c.strokeStyle = this.moveMode ? "rgba(70,110,230,.95)" : "rgba(150,160,210,.55)";
+      c.lineWidth = (this.moveMode ? 1.5 : 1) * dpr;
+      c.strokeRect((-p.w / 2) * s, (-p.h / 2) * s, p.w * s, p.h * s);
+      c.restore();
     }
     // margin
     const m = Math.min(sh.margin, d.width / 2, d.height / 2);
-    c.setLineDash([4 * devicePixelRatio, 4 * devicePixelRatio]);
+    c.setLineDash([4 * dpr, 4 * dpr]);
     c.strokeStyle = "rgba(60,70,140,.35)";
-    c.lineWidth = devicePixelRatio;
+    c.lineWidth = dpr;
     c.strokeRect(this.ox + m * s, this.oy + m * s, (d.width - 2 * m) * s, (d.height - 2 * m) * s);
     c.setLineDash([]);
     // ink, in paper mm (Y up)

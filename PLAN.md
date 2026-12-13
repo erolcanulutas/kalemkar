@@ -31,9 +31,16 @@ Sister project of `kundekar`, with the same stack and the same deploy.
 - **Order:** greedy nearest neighbour on item ends (items may run backwards), with a
   spatial grid so 100k dots order in well under a second.
 
+- **Placement:** the image fits inside the margins at 100 %; scale (to 400 % by slider,
+  more by the wheel), shift, turn and mirror freely. Patterns (halftone grid, rows,
+  spiral) are anchored on the image centre so they move with it. Everything is cut at
+  the margins.
+- **Outline:** both modes run on a darkness grid in paper mm and trace with marching
+  squares, so lines are continuous. Edges use DoG zero crossings with a gradient floor
+  (Canny was tried: fragmented chains, false edges in smooth shading).
+
 ## 4. Next
 
-- Outline style (edge detection → vector contours).
-- Stippling (weighted Voronoi), spiral, TSP art.
+- Stippling (weighted Voronoi), TSP art.
 - Several pens / colours (one file per pen).
 - Servo pen holders (M3 S / M5) as an option.

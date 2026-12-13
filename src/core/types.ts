@@ -19,10 +19,20 @@ export interface Drawing {
   items: Item[];
 }
 
-/** Where the image sits on the paper (mm, Y up). */
+/** Where the image sits on the paper (mm, Y up): its centre, size, turn (degrees, counter-clockwise) and mirror. */
 export interface Place {
-  x: number;
-  y: number;
+  cx: number;
+  cy: number;
   w: number;
   h: number;
+  rot: number;
+  flip: boolean;
+}
+
+/** An axis-aligned rectangle on the paper (mm). */
+export interface Rect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
 }

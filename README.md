@@ -17,7 +17,9 @@ pen (*kalem*); a *kalemkâr* is the artist who does it. Sister project of
 - [x] **MVP 1:** image in, real-scale preview, G-code (Mach3 .tap, GRBL .nc, generic) and SVG out;
       halftone, hatching and squiggle; nearest-neighbour drawing order; time estimate;
       paper presets from A5 to 70×100 posters or a custom size
-- [ ] More styles: outline, stippling, spiral, TSP art
+- [x] Outline style (tone contours or edges); squiggle along lines, a spiral or circles;
+      place the image freely: scale up to 400 %, move, turn, mirror, run off the paper
+- [ ] More styles: stippling, TSP art
 - [ ] Multiple pens / colors
 
 See [PLAN.md](PLAN.md) for the design.
@@ -25,7 +27,10 @@ See [PLAN.md](PLAN.md) for the design.
 ## How it works
 
 Pick an image, a paper size and a style; the preview shows the drawing at real scale
-with the real pen width. **G-code** draws it with the pen on Z:
+with the real pen width. Place the image with **Size**, **Move**, **Rotate** and **Mirror**,
+or switch on **Move image** under the preview and drag it (the wheel scales it; Shift does
+the same without the switch). The image may run off the paper: the pen only draws inside
+the margins. **G-code** draws it with the pen on Z:
 
 - X0 Y0 = the paper's bottom-left corner (or its centre), Z0 = the pen tip just touching
   the paper.
@@ -37,7 +42,8 @@ with the real pen width. **G-code** draws it with the pen on Z:
 |---|---|
 | Halftone | A rotated grid of dots, each dot's area following the darkness |
 | Hatching | Straight lines in up to four directions, each layer for a darker tone |
-| Squiggle | Parallel lines that wave harder and faster where the image is darker |
+| Squiggle | Lines (any direction), a spiral or circles that wave harder and faster where the image is darker |
+| Outline | *Contours of tone*: one line per tone step, like a contour map. *Edges*: the outlines of shapes (zero crossings of a difference of blurs, kept where the tone changes fast) |
 
 Everything runs locally in the browser; images are never uploaded. Settings and the
 last image are kept in the browser.

@@ -1,42 +1,54 @@
-// Drawing styles: image darkness -> pen items.
+// Drawing styles: image darkness -> pen items. Every style covers t.bounds (the image as
+// placed, cut to the margins) and anchors its pattern on the image's centre, so the
+// pattern moves and turns with the image.
 
-import type { Item } from "./types";
+import type { Item, Rect } from "./types";
 import type { Settings } from "./settings";
 import type { Tone } from "./tone";
 import { simplify } from "./simplify";
+import { outline } from "./outline";
 
 const RAD = Math.PI / 180;
 
-/** Rows across the image: parallel lines at `spacing`, angle `deg`, covering the image. */
+const corners = (b: Rect) => [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]];
+
+/** Parallel lines `spacing` apart at angle `deg` through the image centre (+ offset), each cut to the bounds' extent. */
 function rows(t: Tone, spacing: number, deg: number, offset = 0) {
-  const p = t.place;
-  const cx = p.x + p.w / 2, cy = p.y + p.h / 2;
-  const R = Math.hypot(p.w, p.h) / 2 + spacing;
-  const dx = Math.cos(deg * RAD), dy = Math.sin(deg * RAD);
+  const b = t.bounds!;
+  const ax = t.place.cx, ay = t.place.cy;
+  const dx = Math.cos(deg * RAD), dy = Math.sin(deg * RAD), nx = -dy, ny = dx;
+  let nMin = Infinity, nMax = -Infinity, tMin = Infinity, tMax = -Infinity;
+  for (const [x, y] of corners(b)) {
+    const n = (x - ax) * nx + (y - ay) * ny, d = (x - ax) * dx + (y - ay) * dy;
+    nMin = Math.min(nMin, n); nMax = Math.max(nMax, n);
+    tMin = Math.min(tMin, d); tMax = Math.max(tMax, d);
+  }
   const out: { x0: number; y0: number; dx: number; dy: number; nx: number; ny: number; len: number }[] = [];
-  const n = Math.ceil(R / spacing);
-  for (let k = -n; k <= n; k++) {
+  for (let k = Math.ceil((nMin - offset) / spacing); k * spacing + offset <= nMax; k++) {
     const o = k * spacing + offset;
-    out.push({ x0: cx - dx * R - dy * o, y0: cy - dy * R + dx * o, dx, dy, nx: -dy, ny: dx, len: 2 * R });
+    out.push({ x0: ax + nx * o + dx * tMin, y0: ay + ny * o + dy * tMin, dx, dy, nx, ny, len: tMax - tMin });
   }
   return out;
 }
 
-/** Classic halftone: a rotated grid of dots whose area follows the darkness. */
+/** Classic halftone: a grid of dots at the screen angle whose area follows the darkness. */
 export function halftone(t: Tone, s: Settings): Item[] {
   const pen = s.pen.width;
   const p = s.halftone;
   const cell = Math.max(p.cell, pen);
   const step = Math.max(0.05, pen * p.overlap);
   const items: Item[] = [];
-  const pl = t.place;
-  const cx = pl.x + pl.w / 2, cy = pl.y + pl.h / 2;
-  const n = Math.ceil(Math.hypot(pl.w, pl.h) / 2 / cell) + 1;
+  const ax = t.place.cx, ay = t.place.cy;
   const c = Math.cos(p.angle * RAD), sn = Math.sin(p.angle * RAD);
-  for (let j = -n; j <= n; j++) {
-    for (let i = -n; i <= n; i++) {
+  let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
+  for (const [x, y] of corners(t.bounds!)) {
+    const u = ((x - ax) * c + (y - ay) * sn) / cell, v = (-(x - ax) * sn + (y - ay) * c) / cell;
+    i0 = Math.min(i0, u); i1 = Math.max(i1, u); j0 = Math.min(j0, v); j1 = Math.max(j1, v);
+  }
+  for (let j = Math.floor(j0); j <= Math.ceil(j1); j++) {
+    for (let i = Math.floor(i0); i <= Math.ceil(i1); i++) {
       const u = i * cell, v = j * cell;
-      const x = cx + u * c - v * sn, y = cy + u * sn + v * c;
+      const x = ax + u * c - v * sn, y = ay + u * sn + v * c;
       if (!t.inside(x, y)) continue;
       const d = t.avg(x, y, cell / 2);
       // Ink area / cell area = darkness; capped where neighbouring dots fully cover.
@@ -71,31 +83,28 @@ export function hatch(t: Tone, s: Settings): Item[] {
   const st = Math.min(0.25, spacing / 2);
   for (let li = 0; li < layers; li++) {
     const thr = (li + 1) / (layers + 1);
-    let flip = false;
     for (const r of rows(t, spacing, p.angle + turns[li], (li % 2) * spacing * 0.5)) {
-      const runs: number[][] = [];
       let start = -1;
       const steps = Math.ceil(r.len / st);
-      for (let k = 0; k <= steps; k++) {
-        const a = k * st;
+      for (let k = 0; k <= steps + 1; k++) {
+        const a = Math.min(k * st, r.len);
         const x = r.x0 + r.dx * a, y = r.y0 + r.dy * a;
-        const on = k < steps && t.inside(x, y) && t.avg(x, y, spacing / 2) > thr;
+        const on = k <= steps && t.inside(x, y) && t.avg(x, y, spacing / 2) > thr;
         if (on && start < 0) start = a;
         if (!on && start >= 0) {
-          const e = a - st;
-          if (e - start >= p.minLen) runs.push([r.x0 + r.dx * start, r.y0 + r.dy * start, r.x0 + r.dx * e, r.y0 + r.dy * e]);
+          const e = Math.min(r.len, (k - 1) * st);
+          if (e - start >= p.minLen) items.push({ kind: "line", pts: [r.x0 + r.dx * start, r.y0 + r.dy * start, r.x0 + r.dx * e, r.y0 + r.dy * e] });
           start = -1;
         }
       }
-      if (flip) runs.reverse().forEach((q) => q.splice(0, 4, q[2], q[3], q[0], q[1]));
-      flip = !flip;
-      for (const q of runs) items.push({ kind: "line", pts: q });
     }
   }
   return items;
 }
 
-/** Squiggle: parallel lines that wave harder and faster where the image is darker. */
+type Guide = { x: number; y: number; nx: number; ny: number };
+
+/** Squiggle: guide paths (lines, a spiral or circles) that wave harder and faster where the image is darker. */
 export function squiggle(t: Tone, s: Settings): Item[] {
   const p = s.squiggle;
   const spacing = Math.max(p.spacing, s.pen.width);
@@ -104,48 +113,77 @@ export function squiggle(t: Tone, s: Settings): Item[] {
   const maxW = Math.max(minW, p.maxWave);
   const st = Math.min(0.2, minW / 10);
   const items: Item[] = [];
-  let flip = false;
-  for (const r of rows(t, spacing, p.angle)) {
-    const line: number[][] = [];
+  const b = t.bounds!;
+  const ax = t.place.cx, ay = t.place.cy;
+
+  const run = (guide: Iterable<Guide>) => {
     let cur: number[] | null = null;
     let phase = 0;
-    const steps = Math.ceil(r.len / st);
-    for (let k = 0; k <= steps; k++) {
-      const a = k * st;
-      const x = r.x0 + r.dx * a, y = r.y0 + r.dy * a;
-      const inside = t.inside(x, y);
-      const d = inside ? t.avg(x, y, spacing / 2) : 0;
-      const on = inside && !(p.liftInWhite && d < 0.03);
-      if (!on) {
-        if (cur) line.push(cur);
-        cur = null;
-        continue;
-      }
+    const flush = () => {
+      if (cur && cur.length >= 4) items.push({ kind: "line", pts: simplify(cur, 0.03) });
+      cur = null;
+    };
+    for (const g of guide) {
+      const inside = t.inside(g.x, g.y);
+      const d = inside ? t.avg(g.x, g.y, spacing / 2) : 0;
+      if (!inside || (p.liftInWhite && d < 0.03)) { flush(); continue; }
       phase += (2 * Math.PI * st) / (maxW + (minW - maxW) * d);
       const off = amp * d * Math.sin(phase);
-      (cur ??= []).push(x + r.nx * off, y + r.ny * off);
+      (cur ??= []).push(g.x + g.nx * off, g.y + g.ny * off);
     }
-    if (cur) line.push(cur);
-    if (flip) {
-      line.reverse();
-      for (const q of line) {
-        const rev: number[] = [];
-        for (let i = q.length - 2; i >= 0; i -= 2) rev.push(q[i], q[i + 1]);
-        q.splice(0, q.length, ...rev);
+    flush();
+  };
+
+  const g: Guide = { x: 0, y: 0, nx: 0, ny: 0 };
+  const far = Math.max(...corners(b).map(([x, y]) => Math.hypot(x - ax, y - ay)));
+  const near = Math.hypot(Math.max(b.x0 - ax, 0, ax - b.x1), Math.max(b.y0 - ay, 0, ay - b.y1));
+
+  if (p.path === "spiral") {
+    const k = spacing / (2 * Math.PI); // r = k * theta
+    run((function* () {
+      for (let th = 0; k * th <= far + spacing; ) {
+        const r = k * th, c = Math.cos(th), sn = Math.sin(th);
+        g.x = ax + r * c; g.y = ay + r * sn; g.nx = c; g.ny = sn;
+        yield g;
+        th += st / Math.hypot(r, k);
       }
+    })());
+  } else if (p.path === "circles") {
+    for (let R = spacing; R <= far + spacing; R += spacing) {
+      if (R < near - spacing) continue;
+      const n = Math.ceil((2 * Math.PI * R) / st);
+      run((function* () {
+        for (let i = 0; i <= n; i++) {
+          const a = (i / n) * 2 * Math.PI, c = Math.cos(a), sn = Math.sin(a);
+          g.x = ax + R * c; g.y = ay + R * sn; g.nx = c; g.ny = sn;
+          yield g;
+        }
+      })());
     }
-    flip = !flip;
-    for (const q of line) if (q.length >= 4) items.push({ kind: "line", pts: simplify(q, 0.03) });
+  } else {
+    for (const r of rows(t, spacing, p.angle)) {
+      run((function* () {
+        const steps = Math.ceil(r.len / st);
+        for (let k = 0; k <= steps; k++) {
+          const a = Math.min(k * st, r.len);
+          g.x = r.x0 + r.dx * a; g.y = r.y0 + r.dy * a; g.nx = r.nx; g.ny = r.ny;
+          yield g;
+        }
+      })());
+    }
   }
   return items;
 }
 
 export function generate(t: Tone, s: Settings): Item[] {
+  if (!t.bounds) return [];
   switch (s.style) {
     case "hatch":
       return hatch(t, s);
     case "squiggle":
       return squiggle(t, s);
+    case "outline":
+      return outline(t, s);
     default:
       return halftone(t, s);
   }
