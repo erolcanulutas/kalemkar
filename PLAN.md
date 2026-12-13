@@ -39,8 +39,15 @@ Sister project of `kundekar`, with the same stack and the same deploy.
   squares, so lines are continuous. Edges use DoG zero crossings with a gradient floor
   (Canny was tried: fragmented chains, false edges in smooth shading).
 
+- **Layers (2026-12-13):** a layer = a pen. Style, tone, pen and tone source are per
+  layer; the image placement is shared. Old single-style saves migrate to one layer.
+  Multi-pen G-code: one file per pen, or one file with M0 before each pen.
+- **Stippling / TSP:** weighted Voronoi stippling on a ≤400k-cell density grid, seeded
+  so results are stable; TSP = NN tour + 2-opt with 8-neighbour lists under a time
+  budget, opened at its longest edge, lifted over jumps longer than *Max jump*.
+
 ## 4. Next
 
-- Stippling (weighted Voronoi), TSP art.
-- Several pens / colours (one file per pen).
-- Servo pen holders (M3 S / M5) as an option.
+- Visual crop on the preview (drag the edges) instead of numbers.
+- Variable-size stipple dots; flow-field / hatching along image contours.
+- Simulated drawing time per layer in the G-code menu.

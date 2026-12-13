@@ -2,7 +2,7 @@
 // The image may be scaled, shifted, turned and mirrored; the pen only draws inside `clip`.
 
 import type { Place, Rect } from "./types";
-import type { Settings } from "./settings";
+import type { Tone as ToneAdj } from "./settings";
 
 export class Tone {
   private dark: Float32Array;
@@ -15,7 +15,7 @@ export class Tone {
     lum: Float32Array, // 0 = black .. 1 = white, row-major, row 0 at the top
     readonly w: number,
     readonly h: number,
-    adj: Settings["image"],
+    adj: ToneAdj,
     readonly place: Place,
     readonly clip: Rect,
   ) {

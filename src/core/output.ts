@@ -3,7 +3,7 @@
 // G-code: metric, absolute. X0 Y0 = the paper's bottom-left corner (or its centre),
 // Z0 = the pen tip just touching the paper. Pen up/down is a Z move.
 
-import type { Drawing, Item } from "./types";
+import type { Drawing, Item, PenLayer } from "./types";
 import type { Settings } from "./settings";
 
 const n = (v: number) => {
@@ -45,6 +45,12 @@ export interface Stats {
   travelMm: number;
   seconds: number;
   pauses: number;
+  pens: number; // layers with something to draw
+}
+
+/** The layers to write, by index (default: all with items), in order. */
+function pick(d: Drawing, which?: number[]): PenLayer[] {
+  return (which ?? d.layers.map((_, i) => i)).map((i) => d.layers[i]).filter((l) => l && l.items.length);
 }
 
 function itemEnds(it: Item): [number, number, number, number] {
@@ -54,13 +60,13 @@ function itemEnds(it: Item): [number, number, number, number] {
 }
 
 /** Seconds for each item: the travel to it, pen down, drawing, pen up. */
-function itemTimes(d: Drawing, s: Settings): { t: number[]; drawMm: number; travelMm: number } {
+function itemTimes(layers: PenLayer[], s: Settings): { t: number[]; drawMm: number; travelMm: number } {
   const m = s.machine;
   const z = Math.abs(m.zUp - m.zDown);
   const lift = z / m.zFeed + z / m.rapid;
   const t: number[] = [];
   let drawMm = 0, travelMm = 0, px = 0, py = 0;
-  for (const it of d.items) {
+  for (const it of layers.flatMap((l) => l.items)) {
     const [sx, sy, ex, ey] = itemEnds(it);
     const tr = Math.hypot(sx - px, sy - py), dr = itemLength(it);
     travelMm += tr;
@@ -84,11 +90,13 @@ function pausePoints(t: number[], everyMin: number): Set<number> {
   return out;
 }
 
-export function stats(d: Drawing, s: Settings): Stats {
-  const { t, drawMm, travelMm } = itemTimes(d, s);
-  const back = s.machine.park === "origin" && d.items.length ? (60 * Math.hypot(...itemEnds(d.items[d.items.length - 1]).slice(2) as [number, number])) / s.machine.rapid : 0;
+export function stats(d: Drawing, s: Settings, which?: number[]): Stats {
+  const layers = pick(d, which);
+  const items = layers.flatMap((l) => l.items);
+  const { t, drawMm, travelMm } = itemTimes(layers, s);
+  const back = s.machine.park === "origin" && items.length ? (60 * Math.hypot(...(itemEnds(items[items.length - 1]).slice(2) as [number, number]))) / s.machine.rapid : 0;
   const seconds = t.reduce((a, b) => a + b, 0) + back;
-  return { items: d.items.length, lifts: d.items.length, drawMm, travelMm, seconds, pauses: pausePoints(t, s.machine.pauseMin).size };
+  return { items: items.length, lifts: items.length, drawMm, travelMm, seconds, pauses: pausePoints(t, s.machine.pauseMin).size, pens: layers.length };
 }
 
 const nl = (s: Settings) => (s.machine.dialect === "mach3" ? "\r\n" : "\n");
@@ -149,36 +157,50 @@ class Writer {
   }
 }
 
-export function writeGcode(d: Drawing, s: Settings, title: string): string {
+/**
+ * G-code for the chosen layers (default: all). With more than one layer the program
+ * stops (M0) before each new pen, with the pen lifted 10 mm, and says which pen.
+ */
+export function writeGcode(d: Drawing, s: Settings, title: string, which?: number[]): string {
   const m = s.machine;
-  const st = stats(d, s);
-  const { t } = itemTimes(d, s);
+  const layers = pick(d, which);
+  const st = stats(d, s, which);
+  const { t } = itemTimes(layers, s);
   const pauses = pausePoints(t, m.pauseMin);
-  const notes = [`Pen ${n(s.pen.width)} mm, ${st.items} pen-downs, about ${Math.round(st.seconds / 60)} min`];
+  const notes = [`${st.items} pen-downs, about ${Math.round(st.seconds / 60)} min`];
+  layers.forEach((l, i) => notes.push(`Pen ${i + 1}: ${l.name}, ${l.color}, ${n(l.width)} mm, ${l.items.length} pen-downs`));
+  if (layers.length > 1) notes.push("Stops M0 before each new pen: change it, then Cycle Start");
   if (pauses.size) notes.push(`${pauses.size} M0 pauses to check the pen, then Cycle Start`);
   const w = new Writer(s, d, header(s, d, title, notes));
-  let pauseNo = 0;
-  d.items.forEach((it, i) => {
-    if (it.kind === "line") {
-      const p = it.pts;
-      w.rapid(p[0], p[1]);
-      w.down();
-      for (let k = 2; k < p.length; k += 2) w.line(p[k], p[k + 1]);
-    } else {
-      const { cx, cy, r } = it;
-      w.rapid(cx + r[0], cy);
-      w.down();
-      r.forEach((rr, k) => {
-        if (k) w.line(cx + rr, cy);
-        if (rr > 0) w.circle(cx, cy, rr);
-      });
-    }
-    w.up();
-    if (pauses.has(i)) {
-      pauseNo++;
-      w.L.push(`G0 Z${n(m.zUp + 10)}`);
-      w.L.push(`(Pause ${pauseNo} of ${pauses.size}: check or change the pen, then Cycle Start)`);
+  let pauseNo = 0, idx = 0;
+  layers.forEach((l, li) => {
+    if (layers.length > 1) {
+      if (li) w.L.push(`G0 Z${n(m.zUp + 10)}`);
+      w.L.push(`(Pen ${li + 1} of ${layers.length}: ${clean(l.name)}, ${l.color}, ${n(l.width)} mm. Fit it, Z0 at its tip, then Cycle Start)`);
       w.L.push("M0");
+    }
+    for (const it of l.items) {
+      if (it.kind === "line") {
+        const p = it.pts;
+        w.rapid(p[0], p[1]);
+        w.down();
+        for (let k = 2; k < p.length; k += 2) w.line(p[k], p[k + 1]);
+      } else {
+        const { cx, cy, r } = it;
+        w.rapid(cx + r[0], cy);
+        w.down();
+        r.forEach((rr, k) => {
+          if (k) w.line(cx + rr, cy);
+          if (rr > 0) w.circle(cx, cy, rr);
+        });
+      }
+      w.up();
+      if (pauses.has(idx++)) {
+        pauseNo++;
+        w.L.push(`G0 Z${n(m.zUp + 10)}`);
+        w.L.push(`(Pause ${pauseNo} of ${pauses.size}: check or change the pen, then Cycle Start)`);
+        w.L.push("M0");
+      }
     }
   });
   return w.end();
@@ -187,7 +209,7 @@ export function writeGcode(d: Drawing, s: Settings, title: string): string {
 /** The drawing's extents (mm), or null if it is empty. */
 export function extents(d: Drawing): { x0: number; y0: number; x1: number; y1: number } | null {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const it of d.items) {
+  for (const it of d.layers.flatMap((l) => l.items)) {
     if (it.kind === "line") {
       for (let i = 0; i < it.pts.length; i += 2) {
         x0 = Math.min(x0, it.pts[i]); x1 = Math.max(x1, it.pts[i]);
@@ -256,31 +278,41 @@ export function writePenTest(s: Settings, area: { x0: number; y0: number }, pape
   return { text: w.end(), zs };
 }
 
-export function writeSvg(d: Drawing, s: Settings): string {
+/** SVG with one group per pen (Inkscape layers), in drawing order. */
+export function writeSvg(d: Drawing): string {
   const H = d.height;
-  const parts: string[] = [];
-  const dots: string[] = [];
-  let path = "";
-  for (const it of d.items) {
-    if (it.kind === "line") {
-      const p = it.pts;
-      if (p.length === 2) { dots.push(`<circle cx="${n(p[0])}" cy="${n(H - p[1])}" r="${n(s.pen.width / 2)}"/>`); continue; }
-      path += `M${n(p[0])} ${n(H - p[1])}`;
-      for (let i = 2; i < p.length; i += 2) path += `L${n(p[i])} ${n(H - p[i + 1])}`;
-      continue;
+  const groups = d.layers.filter((l) => l.items.length).map((l, li) => {
+    const parts: string[] = [];
+    const dots: string[] = [];
+    let path = "";
+    const dot = (x: number, y: number) => dots.push(`<circle cx="${n(x)}" cy="${n(H - y)}" r="${n(l.width / 2)}"/>`);
+    for (const it of l.items) {
+      if (it.kind === "line") {
+        const p = it.pts;
+        if (p.length === 2) { dot(p[0], p[1]); continue; }
+        path += `M${n(p[0])} ${n(H - p[1])}`;
+        for (let i = 2; i < p.length; i += 2) path += `L${n(p[i])} ${n(H - p[i + 1])}`;
+        continue;
+      }
+      for (const r of it.r) {
+        if (r <= 0) dot(it.cx, it.cy);
+        else parts.push(`<circle cx="${n(it.cx)}" cy="${n(H - it.cy)}" r="${n(r)}"/>`);
+      }
     }
-    for (const r of it.r) {
-      if (r <= 0) dots.push(`<circle cx="${n(it.cx)}" cy="${n(H - it.cy)}" r="${n(s.pen.width / 2)}"/>`);
-      else parts.push(`<circle cx="${n(it.cx)}" cy="${n(H - it.cy)}" r="${n(r)}"/>`);
-    }
-  }
+    const name = l.name.replace(/[<&"]/g, "");
+    return [
+      `<g id="pen${li + 1}" inkscape:groupmode="layer" inkscape:label="${li + 1} ${name}">`,
+      `<g fill="none" stroke="${l.color}" stroke-width="${n(l.width)}" stroke-linecap="round" stroke-linejoin="round">`,
+      path ? `<path d="${path}"/>` : "",
+      ...parts,
+      `</g>`,
+      dots.length ? `<g fill="${l.color}">${dots.join("")}</g>` : "",
+      `</g>`,
+    ].join("\n");
+  });
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${n(d.width)}mm" height="${n(H)}mm" viewBox="0 0 ${n(d.width)} ${n(H)}">`,
-    `<g fill="none" stroke="${s.pen.color}" stroke-width="${n(s.pen.width)}" stroke-linecap="round" stroke-linejoin="round">`,
-    path ? `<path d="${path}"/>` : "",
-    ...parts,
-    `</g>`,
-    dots.length ? `<g fill="${s.pen.color}">${dots.join("")}</g>` : "",
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="${n(d.width)}mm" height="${n(H)}mm" viewBox="0 0 ${n(d.width)} ${n(H)}">`,
+    ...groups,
     `</svg>`,
   ].join("\n");
 }

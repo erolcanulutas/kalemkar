@@ -1,14 +1,17 @@
 import "./style.css";
-import { DEFAULTS, PAPERS, drawArea, fitScale, paperSize, placeImage, type Settings } from "./core/settings";
-import { EXT, stats, writeFrame, writeGcode, writePenTest, writeSvg, type Stats } from "./core/output";
+import { DEFAULTS, DEFAULT_LAYER, PAPERS, drawArea, fitScale, paperSize, placeImage, withDefaults, withLayerDefaults, type Layer, type Settings, type StyleId } from "./core/settings";
+import { EXT, stats, writeFrame, writeGcode, writePenTest, writeSvg } from "./core/output";
+import { PRESETS } from "./core/presets";
 import { INFO } from "./info";
 import type { Drawing, Place } from "./core/types";
 import { Preview, type Show } from "./preview";
-import { loadImage, loadSettings, saveImage, saveSettings } from "./store";
+import { loadImage, loadPresets, loadSettings, savePresets, saveImage, saveSettings } from "./store";
+import { removeBackground } from "./ai";
 import Gen from "./worker?worker";
 
 const S: Settings = loadSettings();
 const view = { upto: 1, travel: false, image: false };
+const L = (): Layer => S.layers[S.active];
 
 // ---------- layout ----------
 
@@ -18,7 +21,10 @@ app.innerHTML = `
     <div class="brand"><span class="mark"></span><h1>Kalemkâr</h1><span class="sub">pen-plotter art for CNC</span></div>
     <div class="actions">
       <button class="btn" id="dl-svg">SVG</button>
-      <button class="btn primary" id="dl-gcode">G-code</button>
+      <span class="menu-wrap">
+        <button class="btn primary" id="dl-gcode">G-code</button>
+        <div class="menu" id="gcode-menu" hidden></div>
+      </span>
     </div>
   </header>
   <aside class="panel" id="panel"></aside>
@@ -27,9 +33,13 @@ app.innerHTML = `
     <div class="busy" id="busy">Drawing…</div>
     <div class="drop" id="drop">Drop an image</div>
     <div class="tools">
+      <button class="btn small play" id="v-play" title="Play the drawing in pen order">▶ Play</button>
+      <select id="v-speed" title="How long the replay takes">
+        <option value="5">5 s</option><option value="15" selected>15 s</option><option value="30">30 s</option><option value="60">1 min</option>
+      </select>
+      <label class="scrub"><input type="range" id="v-upto" min="0" max="1000" value="1000" /></label>
       <label class="chk"><input type="checkbox" id="v-image" /> Image</label>
       <label class="chk"><input type="checkbox" id="v-travel" /> Pen-up moves</label>
-      <label class="scrub">Progress <input type="range" id="v-upto" min="0" max="1000" value="1000" /></label>
       <button class="btn small" id="v-move" title="Drag to move the image, wheel to scale it (or hold Shift)">Move image</button>
       <button class="btn small" id="v-fit">Fit</button>
     </div>
@@ -38,6 +48,7 @@ app.innerHTML = `
 `;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const panel = $("panel");
+const stage = $("stage");
 const preview = new Preview($<HTMLCanvasElement>("cv"), {
   move(dx, dy) {
     S.image.dx += dx;
@@ -63,19 +74,27 @@ function livePlace() {
 }
 
 // ---------- form helpers ----------
+// A path starting with "L." means the layer being edited.
 
 type Updater = () => void;
 const updaters: Updater[] = [];
 let regenTimer = 0;
 
+const resolve = (path: string) => (path.startsWith("L.") ? `layers.${S.active}.${path.slice(2)}` : path);
+const walk = (root: any, path: string) => path.split(".").reduce((o: any, k) => o[k], root);
 function get(path: string): any {
-  return path.split(".").reduce((o: any, k) => o[k], S);
+  return walk(S, resolve(path));
 }
 function set(path: string, v: any) {
-  const ks = path.split(".");
+  const ks = resolve(path).split(".");
   const last = ks.pop()!;
   ks.reduce((o: any, k) => o[k], S)[last] = v;
 }
+function defaultOf(path: string): any {
+  return path.startsWith("L.") ? walk(DEFAULT_LAYER, path.slice(2)) : walk(DEFAULTS, path);
+}
+const infoKey = (path: string) => (path.startsWith("L.") ? path.slice(2) : path);
+
 function changed(regen = true) {
   saveSettings(S);
   updaters.forEach((u) => u());
@@ -83,17 +102,6 @@ function changed(regen = true) {
     clearTimeout(regenTimer);
     regenTimer = window.setTimeout(run, 200);
   } else drawPreview();
-}
-
-function section(title: string, cls = "", info = ""): HTMLElement {
-  const d = document.createElement("details");
-  d.open = true;
-  d.className = "sec " + cls;
-  d.innerHTML = `<summary><span>${title}</span></summary><div class="body"></div>`;
-  const ib = infoButton(info);
-  if (ib) d.querySelector("summary span")!.append(ib);
-  panel.append(d);
-  return d.querySelector(".body")!;
 }
 
 const tip = document.createElement("div");
@@ -146,6 +154,17 @@ function infoButton(key: string): HTMLElement | null {
   return b;
 }
 
+function section(title: string, info = "", open = true): HTMLElement {
+  const d = document.createElement("details");
+  d.open = open;
+  d.className = "sec";
+  d.innerHTML = `<summary><span>${title}</span></summary><div class="body"></div>`;
+  const ib = infoButton(info);
+  if (ib) d.querySelector("summary span")!.append(ib);
+  panel.append(d);
+  return d.querySelector(".body")!;
+}
+
 function row(parent: HTMLElement, label: string, input: HTMLElement, hint = "", info = ""): HTMLElement {
   const r = document.createElement("label");
   r.className = "row";
@@ -182,8 +201,8 @@ function num(parent: HTMLElement, label: string, path: string, o: { min?: number
     o.onSet?.();
     changed(o.regen ?? true);
   });
-  updaters.push(() => { if (document.activeElement !== i) i.value = String(+get(path).toFixed(3)); });
-  return row(parent, label, wrap, o.hint, path);
+  updaters.push(() => { if (document.activeElement !== i) i.value = String(+(+get(path)).toFixed(3)); });
+  return row(parent, label, wrap, o.hint, infoKey(path));
 }
 
 function slider(parent: HTMLElement, label: string, path: string, min: number, max: number, step: number, fmt = (v: number) => String(v)) {
@@ -192,12 +211,13 @@ function slider(parent: HTMLElement, label: string, path: string, min: number, m
   const i = document.createElement("input");
   i.type = "range";
   Object.assign(i, { min, max, step });
+  i.title = "Double-click to reset";
   const out = document.createElement("output");
   wrap.append(i, out);
   i.addEventListener("input", () => { set(path, parseFloat(i.value)); out.textContent = fmt(+i.value); changed(); });
-  i.addEventListener("dblclick", () => { set(path, path.split(".").reduce((o: any, k) => o[k], DEFAULTS)); changed(); });
+  i.addEventListener("dblclick", () => { set(path, defaultOf(path)); changed(); });
   updaters.push(() => { i.value = String(get(path)); out.textContent = fmt(get(path)); });
-  return row(parent, label, wrap, "", path);
+  return row(parent, label, wrap, "", infoKey(path));
 }
 
 function select(parent: HTMLElement, label: string, path: string, opts: [string, string][], o: { onSet?: () => void; regen?: boolean; hint?: string } = {}) {
@@ -210,7 +230,7 @@ function select(parent: HTMLElement, label: string, path: string, opts: [string,
     changed(o.regen ?? true);
   });
   updaters.push(() => (s.value = String(get(path))));
-  return row(parent, label, s, o.hint, path);
+  return row(parent, label, s, o.hint, infoKey(path));
 }
 
 function check(parent: HTMLElement, label: string, path: string, o: { regen?: boolean; hint?: string } = {}) {
@@ -218,20 +238,20 @@ function check(parent: HTMLElement, label: string, path: string, o: { regen?: bo
   i.type = "checkbox";
   i.addEventListener("change", () => { set(path, i.checked); changed(o.regen ?? true); });
   updaters.push(() => (i.checked = !!get(path)));
-  const r = row(parent, label, i, o.hint, path);
+  const r = row(parent, label, i, o.hint, infoKey(path));
   r.classList.add("row-check");
   return r;
 }
 
-function color(parent: HTMLElement, label: string, path: string) {
+function color(parent: HTMLElement, label: string, path: string, regen = false) {
   const i = document.createElement("input");
   i.type = "color";
-  i.addEventListener("input", () => { set(path, i.value); changed(false); });
+  i.addEventListener(regen ? "change" : "input", () => { set(path, i.value); changed(regen); });
   updaters.push(() => (i.value = get(path)));
-  return row(parent, label, i, "", path);
+  return row(parent, label, i, "", infoKey(path));
 }
 
-function buttons(parent: HTMLElement, label: string, list: [string, () => void, string?][], info = "") {
+function buttons(parent: HTMLElement, label: string, list: [string, () => void, string?][], info = "", after: (() => void) | null = () => changed()) {
   const wrap = document.createElement("span");
   wrap.className = "btns";
   for (const [text, fn, title] of list) {
@@ -240,13 +260,139 @@ function buttons(parent: HTMLElement, label: string, list: [string, () => void, 
     b.className = "btn small";
     b.textContent = text;
     if (title) b.title = title;
-    b.addEventListener("click", (e) => { e.preventDefault(); fn(); changed(); });
+    b.addEventListener("click", (e) => { e.preventDefault(); fn(); after?.(); });
     wrap.append(b);
   }
   return row(parent, label, wrap, "", info);
 }
 
-// ---------- panel ----------
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+
+// ---------- panel: layers ----------
+
+const STYLES: [StyleId, string, string][] = [
+  ["halftone", "Halftone", "Dots on a grid"],
+  ["hatch", "Hatching", "Crossing straight lines"],
+  ["squiggle", "Squiggle", "Wavy lines"],
+  ["outline", "Outline", "Contours or edges"],
+  ["stipple", "Stippling", "Evenly spaced dots"],
+  ["tsp", "One line", "A single winding line"],
+];
+const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
+
+{
+  const b = section("Layers", "layers");
+  // presets
+  const pr = document.createElement("div");
+  pr.className = "presets";
+  const sel = document.createElement("select");
+  const fill = () => {
+    const mine = loadPresets();
+    sel.innerHTML =
+      `<option value="">Start from a preset…</option><optgroup label="Built-in">${PRESETS.map((p) => `<option value="b:${p.id}">${esc(p.name)}</option>`).join("")}</optgroup>` +
+      (mine.length ? `<optgroup label="Saved">${mine.map((p, i) => `<option value="u:${i}">${esc(p.name)}</option>`).join("")}</optgroup>` : "");
+  };
+  fill();
+  sel.addEventListener("change", () => {
+    const v = sel.value;
+    sel.value = "";
+    let layers: Layer[] | undefined;
+    if (v.startsWith("b:")) layers = PRESETS.find((p) => p.id === v.slice(2))?.layers();
+    if (v.startsWith("u:")) layers = structuredClone(loadPresets()[+v.slice(2)]?.layers);
+    if (!layers) return;
+    S.layers = layers.map(withLayerDefaults);
+    S.active = 0;
+    changed();
+  });
+  const save = document.createElement("button");
+  save.className = "btn small";
+  save.textContent = "Save…";
+  save.title = "Save these layers as a preset";
+  save.addEventListener("click", () => {
+    const name = prompt("Name for this preset:", S.layers.map((l) => l.name).join(" + "));
+    if (!name) return;
+    const list = loadPresets().filter((p) => p.name !== name);
+    list.push({ name, layers: structuredClone(S.layers) });
+    savePresets(list);
+    fill();
+  });
+  const del = document.createElement("button");
+  del.className = "btn small ghost-x";
+  del.textContent = "Delete…";
+  del.title = "Delete one of your saved presets";
+  del.addEventListener("click", () => {
+    const list = loadPresets();
+    if (!list.length) { alert("No saved presets yet."); return; }
+    const name = prompt(`Delete which preset?\n${list.map((p) => `• ${p.name}`).join("\n")}`);
+    if (!name) return;
+    const left = list.filter((p) => p.name !== name);
+    if (left.length === list.length) { alert(`No preset called “${name}”.`); return; }
+    savePresets(left);
+    fill();
+  });
+  pr.append(sel, save, del);
+  const prRow = row(b, "Presets", pr, "", "presets");
+  prRow.classList.add("row-wide");
+
+  // the list
+  const list = document.createElement("div");
+  list.className = "layers";
+  b.append(list);
+  const renderList = () => {
+    list.innerHTML = "";
+    S.layers.forEach((l, i) => {
+      const r = document.createElement("div");
+      r.className = "layer" + (i === S.active ? " on" : "") + (l.on ? "" : " off");
+      r.innerHTML = `
+        <input type="checkbox" title="Draw this layer" ${l.on ? "checked" : ""} />
+        <span class="swatch" style="background:${l.pen.color}"></span>
+        <span class="lname">${esc(l.name)}</span>
+        <span class="lstyle">${styleName(l.style)}</span>
+        <span class="lbtns">
+          <button type="button" title="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
+          <button type="button" title="Move down" ${i === S.layers.length - 1 ? "disabled" : ""}>↓</button>
+          <button type="button" title="Delete" ${S.layers.length === 1 ? "disabled" : ""}>×</button>
+        </span>`;
+      r.addEventListener("click", () => { if (S.active !== i) { S.active = i; changed(false); } });
+      const cb = r.querySelector("input")!;
+      cb.addEventListener("click", (e) => e.stopPropagation());
+      cb.addEventListener("change", () => { l.on = cb.checked; changed(); });
+      const [up, down, x] = r.querySelectorAll<HTMLButtonElement>(".lbtns button");
+      const swap = (a: number, c: number) => {
+        [S.layers[a], S.layers[c]] = [S.layers[c], S.layers[a]];
+        S.active = c;
+        changed();
+      };
+      up.addEventListener("click", (e) => { e.stopPropagation(); swap(i, i - 1); });
+      down.addEventListener("click", (e) => { e.stopPropagation(); swap(i, i + 1); });
+      x.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!confirm(`Delete layer “${l.name}”?`)) return;
+        S.layers.splice(i, 1);
+        S.active = Math.min(S.active, S.layers.length - 1);
+        changed();
+      });
+      list.append(r);
+    });
+  };
+  updaters.push(renderList);
+  buttons(b, "", [
+    ["+ Add layer", () => {
+      const copy = structuredClone(L());
+      copy.name = `Layer ${S.layers.length + 1}`;
+      S.layers.splice(S.active + 1, 0, copy);
+      S.active++;
+    }, "a copy of the selected layer, below it"],
+  ]);
+  const nameIn = document.createElement("input");
+  nameIn.type = "text";
+  nameIn.className = "text";
+  nameIn.addEventListener("change", () => { L().name = nameIn.value.trim() || `Layer ${S.active + 1}`; changed(false); });
+  updaters.push(() => { if (document.activeElement !== nameIn) nameIn.value = L().name; });
+  row(b, "Name", nameIn);
+}
+
+// ---------- panel: image ----------
 
 {
   const b = section("Image");
@@ -254,6 +400,11 @@ function buttons(parent: HTMLElement, label: string, list: [string, () => void, 
   open.className = "open";
   open.innerHTML = `<input id="file" type="file" accept="image/*" hidden /><b>Open image…</b><span id="img-info">or drop one on the preview</span>`;
   b.append(open);
+  const bg = check(b, "Remove background", "image.removeBg");
+  const bgStatus = document.createElement("span");
+  bgStatus.className = "hint";
+  bgStatus.id = "bg-status";
+  bg.append(bgStatus);
   slider(b, "Size", "image.scale", 10, 400, 1, (v) => `${Math.round(v)}%`);
   buttons(b, "", [
     ["Fit", () => { S.image.scale = imgW ? fitScale(S, imgW, imgH, false) : 100; S.image.dx = S.image.dy = 0; }, "whole image inside the margins"],
@@ -269,14 +420,34 @@ function buttons(parent: HTMLElement, label: string, list: [string, () => void, 
     ["0°", () => { S.image.rot = 0; }],
   ]);
   check(b, "Mirror", "image.flip");
+  const crop = document.createElement("div");
+  crop.className = "crop";
+  for (const [k, name] of [["l", "Left"], ["r", "Right"], ["t", "Top"], ["b", "Bottom"]] as const) {
+    const i = document.createElement("input");
+    i.type = "number";
+    i.min = "0";
+    i.max = "95";
+    i.step = "1";
+    i.title = `${name}: % cut off`;
+    i.addEventListener("change", () => {
+      const v = Math.min(95, Math.max(0, parseFloat(i.value) || 0));
+      S.image.crop[k] = v;
+      const c = S.image.crop;
+      if (c.l + c.r > 95) c[k === "l" ? "r" : k === "r" ? "l" : k] = Math.max(0, 95 - v);
+      if (c.t + c.b > 95) c[k === "t" ? "b" : k === "b" ? "t" : k] = Math.max(0, 95 - v);
+      changed();
+    });
+    updaters.push(() => { if (document.activeElement !== i) i.value = String(S.image.crop[k]); });
+    const w = document.createElement("label");
+    w.innerHTML = `<em>${name}</em>`;
+    w.append(i);
+    crop.append(w);
+  }
+  row(b, "Crop %", crop, "", "crop");
 }
-{
-  const b = section("Tone");
-  slider(b, "Brightness", "image.brightness", -100, 100, 1);
-  slider(b, "Contrast", "image.contrast", -100, 100, 1);
-  slider(b, "Gamma", "image.gamma", 0.3, 3, 0.05, (v) => v.toFixed(2));
-  check(b, "Invert", "image.invert", { hint: "for white pen on dark paper" });
-}
+
+// ---------- panel: paper ----------
+
 {
   const b = section("Paper");
   const opts: [string, string][] = PAPERS.map((p) => [p.id, `${p.label} · ${+p.w.toFixed(1)}×${+p.h.toFixed(1)}`]);
@@ -293,70 +464,106 @@ function buttons(parent: HTMLElement, label: string, list: [string, () => void, 
   select(b, "Orientation", "paper.landscape", [["false", "Portrait"], ["true", "Landscape"]]);
   num(b, "Margin", "paper.margin", { min: 0, max: 500, unit: "mm" });
 }
+
+// ---------- panel: the selected layer ----------
+
 {
-  const b = section("Style", "", "style");
+  const b = section("Style", "style");
+  const head = document.createElement("p");
+  head.className = "layer-head";
+  updaters.push(() => (head.innerHTML = `For layer <b>${esc(L().name)}</b>`));
+  b.append(head);
   const pick = document.createElement("div");
   pick.className = "styles";
-  const styles: [Settings["style"], string, string][] = [
-    ["halftone", "Halftone", "Dots on a grid, bigger where darker"],
-    ["hatch", "Hatching", "Straight lines, crossing where darker"],
-    ["squiggle", "Squiggle", "Wavy lines, stronger where darker"],
-    ["outline", "Outline", "Contour lines or the image's edges"],
-  ];
-  for (const [id, name, desc] of styles) {
+  for (const [id, name, desc] of STYLES) {
     const btn = document.createElement("button");
     btn.className = "style-btn";
     btn.innerHTML = `<i class="ico ico-${id}"></i><b>${name}</b><span>${desc}</span>`;
-    btn.addEventListener("click", () => { S.style = id; changed(); });
-    updaters.push(() => btn.classList.toggle("on", S.style === id));
+    btn.addEventListener("click", () => { L().style = id; changed(); });
+    updaters.push(() => btn.classList.toggle("on", L().style === id));
     pick.append(btn);
   }
   b.append(pick);
 
   const ht = document.createElement("div");
-  num(ht, "Cell size", "halftone.cell", { min: 0.3, max: 50, step: 0.1, unit: "mm", hint: "distance between dot centres" });
-  num(ht, "Grid angle", "halftone.angle", { min: -180, max: 180, step: 1, unit: "°" });
-  select(ht, "Dots", "halftone.fill", [["solid", "Filled (rings)"], ["circle", "Outline circle only"]]);
-  num(ht, "Smallest dot", "halftone.minDot", { min: 0, max: 50, step: 0.05, unit: "mm", hint: "lighter dots are left out" });
-  num(ht, "Ring spacing", "halftone.overlap", { min: 0.3, max: 2, step: 0.05, unit: "× pen", hint: "below 1 the rings overlap: solid dots" });
+  num(ht, "Cell size", "L.halftone.cell", { min: 0.3, max: 50, step: 0.1, unit: "mm", hint: "distance between dot centres" });
+  num(ht, "Grid angle", "L.halftone.angle", { min: -180, max: 180, step: 1, unit: "°" });
+  select(ht, "Dots", "L.halftone.fill", [["solid", "Filled (rings)"], ["circle", "Outline circle only"]]);
+  num(ht, "Smallest dot", "L.halftone.minDot", { min: 0, max: 50, step: 0.05, unit: "mm", hint: "lighter dots are left out" });
+  num(ht, "Ring spacing", "L.halftone.overlap", { min: 0.3, max: 2, step: 0.05, unit: "× pen", hint: "below 1 the rings overlap: solid dots" });
   const hh = document.createElement("div");
-  num(hh, "Line spacing", "hatch.spacing", { min: 0.2, max: 20, step: 0.1, unit: "mm" });
-  num(hh, "Layers", "hatch.layers", { min: 1, max: 4, step: 1, hint: "each layer adds a direction for darker tones" });
-  num(hh, "Angle", "hatch.angle", { min: -180, max: 180, step: 1, unit: "°" });
-  num(hh, "Shortest line", "hatch.minLen", { min: 0, max: 50, step: 0.1, unit: "mm" });
+  num(hh, "Line spacing", "L.hatch.spacing", { min: 0.2, max: 20, step: 0.1, unit: "mm" });
+  num(hh, "Layers", "L.hatch.layers", { min: 1, max: 4, step: 1, hint: "each adds a direction for darker tones" });
+  num(hh, "Angle", "L.hatch.angle", { min: -180, max: 180, step: 1, unit: "°" });
+  num(hh, "Shortest line", "L.hatch.minLen", { min: 0, max: 50, step: 0.1, unit: "mm" });
   const sq = document.createElement("div");
-  select(sq, "Path", "squiggle.path", [["lines", "Straight lines"], ["spiral", "Spiral from the centre"], ["circles", "Circles round the centre"]]);
-  const sqAngle = num(sq, "Direction", "squiggle.angle", { min: -180, max: 180, step: 1, unit: "°" });
-  const sqDirs = buttons(sq, "", [["—", () => { S.squiggle.angle = 0; }, "horizontal"], ["|", () => { S.squiggle.angle = 90; }, "vertical"], ["/", () => { S.squiggle.angle = 45; }, "45°"], ["\\", () => { S.squiggle.angle = -45; }, "−45°"]]);
-  num(sq, "Line spacing", "squiggle.spacing", { min: 0.3, max: 30, step: 0.1, unit: "mm" });
-  num(sq, "Wave in black", "squiggle.minWave", { min: 0.2, max: 50, step: 0.1, unit: "mm", hint: "wavelength in the darkest parts" });
-  num(sq, "Wave in white", "squiggle.maxWave", { min: 0.2, max: 100, step: 0.1, unit: "mm" });
-  check(sq, "Lift in white", "squiggle.liftInWhite", { hint: "no flat lines through empty areas" });
+  select(sq, "Path", "L.squiggle.path", [["lines", "Straight lines"], ["spiral", "Spiral from the centre"], ["circles", "Circles round the centre"]]);
+  const sqAngle = num(sq, "Direction", "L.squiggle.angle", { min: -180, max: 180, step: 1, unit: "°" });
+  const sqDirs = buttons(sq, "", [["—", () => { L().squiggle.angle = 0; }, "horizontal"], ["|", () => { L().squiggle.angle = 90; }, "vertical"], ["/", () => { L().squiggle.angle = 45; }, "45°"], ["\\", () => { L().squiggle.angle = -45; }, "−45°"]]);
+  num(sq, "Line spacing", "L.squiggle.spacing", { min: 0.3, max: 30, step: 0.1, unit: "mm" });
+  num(sq, "Wave in black", "L.squiggle.minWave", { min: 0.2, max: 50, step: 0.1, unit: "mm", hint: "wavelength in the darkest parts" });
+  num(sq, "Wave in white", "L.squiggle.maxWave", { min: 0.2, max: 100, step: 0.1, unit: "mm" });
+  check(sq, "Lift in white", "L.squiggle.liftInWhite", { hint: "no flat lines through empty areas" });
   const ol = document.createElement("div");
-  select(ol, "Lines", "outline.mode", [["levels", "Contours of tone (like a map)"], ["edges", "Edges of shapes"]]);
-  const olLevels = num(ol, "Levels", "outline.levels", { min: 1, max: 20, step: 1, hint: "one line per tone step" });
-  const olEdges = num(ol, "Edge amount", "outline.edges", { min: 1, max: 60, step: 1, unit: "%", hint: "more finds fainter edges" });
-  num(ol, "Smoothing", "outline.smooth", { min: 0, max: 10, step: 0.1, unit: "mm", hint: "blurs the image first: fewer, calmer lines" });
-  num(ol, "Detail", "outline.detail", { min: 0.1, max: 5, step: 0.05, unit: "mm", hint: "grid step; smaller follows the image closer" });
-  num(ol, "Shortest line", "outline.minLen", { min: 0, max: 100, step: 0.5, unit: "mm" });
-  b.append(ht, hh, sq, ol);
+  select(ol, "Lines", "L.outline.mode", [["levels", "Contours of tone (like a map)"], ["edges", "Edges of shapes"]]);
+  const olLevels = num(ol, "Levels", "L.outline.levels", { min: 1, max: 20, step: 1, hint: "one line per tone step" });
+  const olEdges = num(ol, "Edge amount", "L.outline.edges", { min: 1, max: 60, step: 1, unit: "%", hint: "more finds fainter edges" });
+  num(ol, "Smoothing", "L.outline.smooth", { min: 0, max: 10, step: 0.1, unit: "mm", hint: "blurs the image first: fewer, calmer lines" });
+  num(ol, "Detail", "L.outline.detail", { min: 0.1, max: 5, step: 0.05, unit: "mm", hint: "grid step; smaller follows the image closer" });
+  num(ol, "Shortest line", "L.outline.minLen", { min: 0, max: 100, step: 0.5, unit: "mm" });
+  const st = document.createElement("div");
+  num(st, "Dots", "L.stipple.dots", { min: 10, max: 100000, step: 100 });
+  num(st, "Relaxation", "L.stipple.iters", { min: 0, max: 50, step: 1, unit: "rounds" });
+  num(st, "White below", "L.stipple.white", { min: 0, max: 50, step: 1, unit: "%" });
+  const ts = document.createElement("div");
+  num(ts, "Points", "L.tsp.dots", { min: 10, max: 30000, step: 100 });
+  num(ts, "Relaxation", "L.tsp.iters", { min: 0, max: 50, step: 1, unit: "rounds" });
+  num(ts, "Untangle", "L.tsp.improve", { min: 0, max: 30, step: 0.5, unit: "s" });
+  num(ts, "Max jump", "L.tsp.maxJump", { min: 0, max: 500, step: 1, unit: "mm", hint: "longer jumps lift the pen" });
+  num(ts, "White below", "L.stipple.white", { min: 0, max: 50, step: 1, unit: "%" });
+  b.append(ht, hh, sq, ol, st, ts);
   updaters.push(() => {
-    ht.hidden = S.style !== "halftone";
-    hh.hidden = S.style !== "hatch";
-    sq.hidden = S.style !== "squiggle";
-    ol.hidden = S.style !== "outline";
-    sqAngle.hidden = sqDirs.hidden = S.squiggle.path !== "lines";
-    olLevels.hidden = S.outline.mode !== "levels";
-    olEdges.hidden = S.outline.mode !== "edges";
+    const l = L();
+    ht.hidden = l.style !== "halftone";
+    hh.hidden = l.style !== "hatch";
+    sq.hidden = l.style !== "squiggle";
+    ol.hidden = l.style !== "outline";
+    st.hidden = l.style !== "stipple";
+    ts.hidden = l.style !== "tsp";
+    sqAngle.hidden = sqDirs.hidden = l.squiggle.path !== "lines";
+    olLevels.hidden = l.outline.mode !== "levels";
+    olEdges.hidden = l.outline.mode !== "edges";
   });
 }
 {
-  const b = section("Pen");
-  num(b, "Tip width", "pen.width", { min: 0.05, max: 10, step: 0.05, unit: "mm", hint: "the line it really draws" });
-  color(b, "Preview color", "pen.color");
+  const b = section("Tone");
+  const head = document.createElement("p");
+  head.className = "layer-head";
+  updaters.push(() => (head.innerHTML = `For layer <b>${esc(L().name)}</b>`));
+  b.append(head);
+  select(b, "Source", "L.source", [["lum", "Lightness"], ["c", "Cyan ink"], ["m", "Magenta ink"], ["y", "Yellow ink"], ["k", "Black ink"], ["color", "Near a colour"]]);
+  const sc = color(b, "Colour", "L.sourceColor", true);
+  const tol = num(b, "Tolerance", "L.sourceTol", { min: 1, max: 100, step: 1, unit: "%" });
+  updaters.push(() => { sc.hidden = tol.hidden = L().source !== "color"; });
+  slider(b, "Brightness", "L.tone.brightness", -100, 100, 1);
+  slider(b, "Contrast", "L.tone.contrast", -100, 100, 1);
+  slider(b, "Gamma", "L.tone.gamma", 0.3, 3, 0.05, (v) => v.toFixed(2));
+  check(b, "Invert", "L.tone.invert", { hint: "for a white pen on dark paper" });
 }
 {
-  const b = section("Machine & G-code");
+  const b = section("Pen");
+  const head = document.createElement("p");
+  head.className = "layer-head";
+  updaters.push(() => (head.innerHTML = `For layer <b>${esc(L().name)}</b>`));
+  b.append(head);
+  num(b, "Tip width", "L.pen.width", { min: 0.05, max: 10, step: 0.05, unit: "mm", hint: "the line it really draws" });
+  color(b, "Colour", "L.pen.color", true);
+}
+
+// ---------- panel: machine ----------
+
+{
+  const b = section("Machine & G-code", "", false);
   select(b, "Output", "machine.dialect", [["mach3", "Mach3 (.tap)"], ["grbl", "GRBL (.nc)"], ["generic", "Generic (.gcode)"]], { regen: false });
   num(b, "Pen down Z", "machine.zDown", { min: -20, max: 20, step: 0.1, unit: "mm", hint: "Z0 = pen tip just touching the paper. A little below 0 presses a spring-loaded holder.", regen: false });
   num(b, "Pen up Z", "machine.zUp", { min: 0, max: 50, step: 0.1, unit: "mm", hint: "every dot lifts the pen: keep it low on flat paper", regen: false });
@@ -369,19 +576,9 @@ function buttons(parent: HTMLElement, label: string, list: [string, () => void, 
   num(b, "Work area X", "machine.workX", { min: 0, max: 10000, unit: "mm", hint: "0 = don't check", regen: false });
   num(b, "Work area Y", "machine.workY", { min: 0, max: 10000, unit: "mm", regen: false });
   num(b, "Pause every", "machine.pauseMin", { min: 0, max: 1000, step: 5, unit: "min", hint: "M0 to check the pen; 0 = never", regen: false });
-  const reset = document.createElement("button");
-  reset.className = "btn small ghost";
-  reset.textContent = "Reset all settings";
-  reset.addEventListener("click", () => {
-    if (!confirm("Reset every setting to its default?")) return;
-    Object.assign(S, structuredClone(DEFAULTS));
-    changed();
-  });
-  b.append(reset);
 }
-
 {
-  const b = section("Before you draw");
+  const b = section("Before you draw", "", false);
   const p = document.createElement("p");
   p.className = "note";
   p.textContent = "Two small G-code files to run first, with the same settings as the drawing.";
@@ -389,54 +586,119 @@ function buttons(parent: HTMLElement, label: string, list: [string, () => void, 
   buttons(b, "Frame", [["Download air run", () => {
     if (!result) return;
     download(writeFrame(result.drawing, S, `Kalemkar - frame - ${baseName()}`), `${baseName()}-frame.${EXT[S.machine.dialect]}`, "text/plain");
-  }]], "frame");
+  }]], "frame", null);
   buttons(b, "Pen pressure", [["Download test", () => {
     const { w, h } = paperSize(S);
     const t = writePenTest(S, drawArea(S), { width: w, height: h }, "Kalemkar - pen pressure test");
     download(t.text, `pen-test.${EXT[S.machine.dialect]}`, "text/plain");
-  }]], "pentest");
+  }]], "pentest", null);
   num(b, "Test step", "machine.testStep", { min: 0.05, max: 2, step: 0.05, unit: "mm", regen: false });
+}
+{
+  const b = section("Settings file", "", false);
+  const imp = document.createElement("input");
+  imp.type = "file";
+  imp.accept = ".json,application/json";
+  imp.hidden = true;
+  imp.addEventListener("change", async () => {
+    const f = imp.files?.[0];
+    imp.value = "";
+    if (!f) return;
+    try {
+      Object.assign(S, withDefaults(JSON.parse(await f.text())));
+      changed();
+    } catch {
+      alert("That file is not a Kalemkâr settings file.");
+    }
+  });
+  b.append(imp);
+  buttons(b, "", [
+    ["Export…", () => download(JSON.stringify(S, null, 2), "kalemkar-settings.json", "application/json"), "everything except the image"],
+    ["Import…", () => imp.click()],
+    ["Reset all", () => {
+      if (!confirm("Reset every setting (layers, paper, machine) to its default?")) return;
+      Object.assign(S, structuredClone(DEFAULTS));
+    }],
+  ], "", null);
+  const reset = b.querySelectorAll("button")[2];
+  reset.addEventListener("click", () => changed());
 }
 
 // ---------- image ----------
 
 const worker = new Gen();
 let runId = 0;
-let imgBitmap: ImageBitmap | HTMLCanvasElement | null = null;
-let imgName = "";
+let srcBlob: Blob | null = null; // the image as opened
+let srcName = "";
+let mask: { for: Blob; bmp: ImageBitmap } | null = null; // background-removal mask of srcBlob
+let imgBitmap: HTMLCanvasElement | null = null; // the image as drawn from: cropped, background removed
 let imgW = 0;
 let imgH = 0;
-let result: { drawing: Drawing; place: Place; stats: Stats; ms: number } | null = null;
+let preparedKey = "";
+let result: { drawing: Drawing; place: Place; ms: number } | null = null;
 
-async function useImage(src: Blob | HTMLCanvasElement, name: string) {
-  const bmp = src instanceof Blob ? await createImageBitmap(src) : src;
-  const max = 1600;
-  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
-  const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+const prepKey = () => JSON.stringify([S.image.crop, S.image.removeBg, srcName, srcBlob?.size]);
+
+async function openImage(src: Blob, name: string) {
+  srcBlob = src;
+  srcName = name;
+  mask = null;
+  preparedKey = "";
+  await run();
+}
+
+/** Crop, remove the background if asked, scale to at most 1600 px and hand the pixels to the worker. */
+async function prepare() {
+  if (!srcBlob) return;
+  const key = prepKey();
+  const bmp = await createImageBitmap(srcBlob);
+  const c0 = S.image.crop;
+  const sx = (bmp.width * c0.l) / 100, sy = (bmp.height * c0.t) / 100;
+  const sw = Math.max(1, bmp.width * (1 - (c0.l + c0.r) / 100)), sh = Math.max(1, bmp.height * (1 - (c0.t + c0.b) / 100));
+  const k = Math.min(1, 1600 / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
   const c = document.createElement("canvas");
   c.width = w; c.height = h;
   const g = c.getContext("2d", { willReadFrequently: true })!;
   g.fillStyle = "#fff";
   g.fillRect(0, 0, w, h);
-  g.drawImage(bmp, 0, 0, w, h);
-  const px = g.getImageData(0, 0, w, h).data;
-  const lum = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    const r = px[i * 4] / 255, gg = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255;
-    lum[i] = 0.2126 * r ** 2.2 + 0.7152 * gg ** 2.2 + 0.0722 * b ** 2.2; // linear light
-    lum[i] = lum[i] ** (1 / 2.2);
+  g.drawImage(bmp, sx, sy, sw, sh, 0, 0, w, h);
+  if (S.image.removeBg) {
+    const status = (t: string) => ($("bg-status").textContent = t);
+    try {
+      if (!mask || mask.for !== srcBlob) {
+        const m = await removeBackground(srcBlob, status);
+        mask = { for: srcBlob, bmp: await createImageBitmap(m) };
+      }
+      // Paint white wherever the mask says background.
+      const mc = document.createElement("canvas");
+      mc.width = w; mc.height = h;
+      const mg = mc.getContext("2d", { willReadFrequently: true })!;
+      const kx = mask.bmp.width / bmp.width, ky = mask.bmp.height / bmp.height;
+      mg.drawImage(mask.bmp, sx * kx, sy * ky, sw * kx, sh * ky, 0, 0, w, h);
+      const a = mg.getImageData(0, 0, w, h).data;
+      const im = g.getImageData(0, 0, w, h);
+      for (let i = 0; i < w * h; i++) {
+        const al = a[i * 4 + 3] / 255;
+        for (let q = 0; q < 3; q++) im.data[i * 4 + q] = im.data[i * 4 + q] * al + 255 * (1 - al);
+      }
+      g.putImageData(im, 0, 0);
+      status("");
+    } catch (e) {
+      status(`Background removal failed: ${(e as Error).message ?? e}`);
+    }
   }
-  worker.postMessage({ type: "image", lum, w, h }, [lum.buffer]);
+  const rgba = g.getImageData(0, 0, w, h).data;
+  worker.postMessage({ type: "image", rgba, w, h }, [rgba.buffer]);
+  imgBitmap = c;
   imgW = w;
   imgH = h;
-  imgBitmap = bmp;
-  imgName = name;
-  $("img-info").textContent = `${name} · ${bmp.width}×${bmp.height} px`;
-  run();
+  preparedKey = key;
+  $("img-info").textContent = `${srcName} · ${bmp.width}×${bmp.height} px`;
 }
 
-/** A test card for the first visit: a gradient strip and a lit sphere. */
-function sampleImage(): HTMLCanvasElement {
+/** A test card for the first visit: a gradient strip, a lit sphere and a coloured square. */
+function sampleImage(): Promise<Blob> {
   const c = document.createElement("canvas");
   c.width = 600; c.height = 800;
   const g = c.getContext("2d")!;
@@ -448,28 +710,28 @@ function sampleImage(): HTMLCanvasElement {
   g.fillStyle = lin;
   g.fillRect(40, 40, 520, 110);
   const rad = g.createRadialGradient(240, 380, 20, 300, 470, 260);
-  rad.addColorStop(0, "#f4f4f4");
-  rad.addColorStop(0.6, "#777");
-  rad.addColorStop(1, "#111");
+  rad.addColorStop(0, "#f8efe4");
+  rad.addColorStop(0.6, "#b5552f");
+  rad.addColorStop(1, "#2a0f08");
   g.fillStyle = rad;
   g.beginPath();
   g.arc(300, 470, 230, 0, 2 * Math.PI);
   g.fill();
+  g.fillStyle = "#1f4fb8";
+  g.fillRect(60, 650, 110, 110);
   g.fillStyle = "#000";
   g.font = "bold 56px Georgia, serif";
   g.textAlign = "center";
-  g.fillText("Kalemkâr", 300, 765);
-  return c;
+  g.fillText("Kalemkâr", 340, 765);
+  return new Promise((ok) => c.toBlob((b) => ok(b!), "image/png"));
 }
 
 $<HTMLInputElement>("file").addEventListener("change", async (e) => {
   const f = (e.target as HTMLInputElement).files?.[0];
   if (!f) return;
   await saveImage(f);
-  await useImage(f, f.name);
+  await openImage(f, f.name);
 });
-
-const stage = $("stage");
 stage.addEventListener("dragover", (e) => { e.preventDefault(); stage.classList.add("dragging"); });
 stage.addEventListener("dragleave", () => stage.classList.remove("dragging"));
 stage.addEventListener("drop", async (e) => {
@@ -478,14 +740,15 @@ stage.addEventListener("drop", async (e) => {
   const f = e.dataTransfer?.files?.[0];
   if (!f || !f.type.startsWith("image/")) return;
   await saveImage(f);
-  await useImage(f, f.name);
+  await openImage(f, f.name);
 });
 
 // ---------- run & show ----------
 
-function run() {
-  if (!imgBitmap) return;
+async function run() {
+  if (!srcBlob) return;
   $("busy").classList.add("on");
+  if (prepKey() !== preparedKey) await prepare();
   worker.postMessage({ type: "run", id: ++runId, settings: structuredClone(S) });
 }
 
@@ -497,11 +760,16 @@ worker.onmessage = (e) => {
 };
 
 function showOpts(): Show {
-  return { penWidth: S.pen.width, penColor: S.pen.color, upto: view.upto, travel: view.travel, image: view.image, margin: S.paper.margin };
+  return { upto: view.upto, travel: view.travel, image: view.image, margin: S.paper.margin };
 }
 
 function drawPreview() {
   if (!result) return;
+  // Pen colours and widths can change without a new drawing.
+  result.drawing.layers.forEach((pl, i) => {
+    const l = S.layers[i];
+    if (l) { pl.color = l.pen.color; pl.name = l.name; }
+  });
   preview.set(result.drawing, result.place, imgBitmap, showOpts());
   renderStats();
 }
@@ -514,34 +782,37 @@ const fmtLen = (mm: number) => (mm >= 1000 ? `${(mm / 1000).toFixed(1)} m` : `${
 
 function renderStats() {
   if (!result) return;
-  // Machine settings change the estimate without a new drawing.
-  {
-    const st = stats(result!.drawing, S);
-    const { w, h } = paperSize(S);
-    const warn: string[] = [];
-    const m = S.machine;
-    if (m.workX > 0 && m.workY > 0 && (w > m.workX || h > m.workY)) {
-      const fitsTurned = h <= m.workX && w <= m.workY;
-      warn.push(`The paper (${+w.toFixed(1)} × ${+h.toFixed(1)} mm) is bigger than the work area${fitsTurned ? ": turn it to the other orientation." : "."}`);
-    }
-    if (m.zUp <= m.zDown) warn.push("Pen up Z must be above pen down Z.");
-    if (m.zDown + 3 * m.testStep >= m.zUp) warn.push("The pen-pressure test's lightest line would be above Pen up Z: use a smaller test step.");
-    if (S.style === "halftone" && S.halftone.cell < S.pen.width * 2) warn.push("Cells under twice the pen width leave little room for tone.");
-    const p = result!.place;
-    $("stats").innerHTML = `
-      <span><b>${fmtTime(st.seconds)}</b> estimated</span>
-      <span><b>${st.lifts.toLocaleString()}</b> pen-downs</span>
-      ${st.pauses ? `<span><b>${st.pauses}</b> pauses</span>` : ""}
-      <span><b>${fmtLen(st.drawMm)}</b> drawn</span>
-      <span><b>${fmtLen(st.travelMm)}</b> pen-up travel</span>
-      <span>Paper <b>${+w.toFixed(1)} × ${+h.toFixed(1)}</b> mm · image <b>${p.w.toFixed(0)} × ${p.h.toFixed(0)}</b> mm</span>
-      ${warn.map((t) => `<span class="warn">${t}</span>`).join("")}
-    `;
+  const st = stats(result.drawing, S);
+  const { w, h } = paperSize(S);
+  const warn: string[] = [];
+  const m = S.machine;
+  if (m.workX > 0 && m.workY > 0 && (w > m.workX || h > m.workY)) {
+    const fitsTurned = h <= m.workX && w <= m.workY;
+    warn.push(`The paper (${+w.toFixed(1)} × ${+h.toFixed(1)} mm) is bigger than the work area${fitsTurned ? ": turn it to the other orientation." : "."}`);
   }
+  if (m.zUp <= m.zDown) warn.push("Pen up Z must be above pen down Z.");
+  if (m.zDown + 3 * m.testStep >= m.zUp) warn.push("The pen-pressure test's lightest line would be above Pen up Z: use a smaller test step.");
+  S.layers.forEach((l) => {
+    if (l.on && l.style === "halftone" && l.halftone.cell < l.pen.width * 2) warn.push(`${esc(l.name)}: cells under twice the pen width leave little room for tone.`);
+  });
+  if (!S.layers.some((l) => l.on)) warn.push("Every layer is switched off.");
+  const p = result.place;
+  $("stats").innerHTML = `
+    <span><b>${fmtTime(st.seconds)}</b> estimated</span>
+    ${st.pens > 1 ? `<span><b>${st.pens}</b> pens</span>` : ""}
+    <span><b>${st.lifts.toLocaleString()}</b> pen-downs</span>
+    ${st.pauses ? `<span><b>${st.pauses}</b> pauses</span>` : ""}
+    <span><b>${fmtLen(st.drawMm)}</b> drawn</span>
+    <span><b>${fmtLen(st.travelMm)}</b> pen-up travel</span>
+    <span>Paper <b>${+w.toFixed(1)} × ${+h.toFixed(1)}</b> mm · image <b>${p.w.toFixed(0)} × ${p.h.toFixed(0)}</b> mm</span>
+    ${warn.map((t) => `<span class="warn">${t}</span>`).join("")}
+  `;
 }
 
-$<HTMLInputElement>("v-upto").addEventListener("input", (e) => {
-  view.upto = +(e.target as HTMLInputElement).value / 1000;
+const upto = $<HTMLInputElement>("v-upto");
+upto.addEventListener("input", () => {
+  stopPlay();
+  view.upto = +upto.value / 1000;
   preview.update(showOpts());
 });
 $<HTMLInputElement>("v-travel").addEventListener("change", (e) => { view.travel = (e.target as HTMLInputElement).checked; preview.update(showOpts()); });
@@ -554,6 +825,34 @@ $("v-move").addEventListener("click", () => {
   preview.render();
 });
 
+// ---------- animation ----------
+
+let playing = 0;
+function stopPlay() {
+  if (!playing) return;
+  cancelAnimationFrame(playing);
+  playing = 0;
+  preview.marker = false;
+  $("v-play").textContent = "▶ Play";
+  preview.render();
+}
+$("v-play").addEventListener("click", () => {
+  if (playing) { stopPlay(); return; }
+  if (view.upto >= 0.999) view.upto = 0;
+  const dur = +$<HTMLSelectElement>("v-speed").value * 1000;
+  const from = view.upto, t0 = performance.now();
+  preview.marker = true;
+  $("v-play").textContent = "❚❚ Pause";
+  const step = (now: number) => {
+    view.upto = Math.min(1, from + (now - t0) / dur);
+    upto.value = String(Math.round(view.upto * 1000));
+    preview.update(showOpts());
+    if (view.upto < 1) playing = requestAnimationFrame(step);
+    else { playing = 0; stopPlay(); }
+  };
+  playing = requestAnimationFrame(step);
+});
+
 // ---------- downloads ----------
 
 function download(text: string, name: string, type: string) {
@@ -564,22 +863,46 @@ function download(text: string, name: string, type: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+const slug = (t: string) => t.replace(/\.[^.]+$/, "").replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "") || "kalemkar";
 function baseName() {
-  const img = (imgName || "kalemkar").replace(/\.[^.]+$/, "").replace(/[^\w-]+/g, "_");
   const paper = S.paper.preset === "custom" ? `${S.paper.w}x${S.paper.h}` : S.paper.preset;
-  return `${img}-${S.style}-${paper}`;
+  return `${slug(srcName || "kalemkar")}-${paper}`;
 }
-$("dl-gcode").addEventListener("click", () => {
+const menu = $("gcode-menu");
+function gcodeFile(which?: number[]) {
   if (!result) return;
-  const title = `Kalemkar - ${S.style} - ${baseName()}`;
-  download(writeGcode(result.drawing, S, title), `${baseName()}.${EXT[S.machine.dialect]}`, "text/plain");
+  const d = result.drawing;
+  const names = (which ?? d.layers.map((_, i) => i)).filter((i) => d.layers[i].items.length).map((i) => slug(d.layers[i].name));
+  const ext = EXT[S.machine.dialect];
+  download(writeGcode(d, S, `Kalemkar - ${baseName()} - ${names.join(" + ")}`, which), `${baseName()}-${names.join("+")}.${ext}`, "text/plain");
+}
+$("dl-gcode").addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (!result) return;
+  const used = result.drawing.layers.map((l, i) => [l, i] as const).filter(([l]) => l.items.length);
+  if (used.length <= 1) { gcodeFile(); return; }
+  if (!menu.hidden) { menu.hidden = true; return; }
+  menu.innerHTML = "";
+  const add = (label: string, sub: string, fn: () => void) => {
+    const b = document.createElement("button");
+    b.innerHTML = `<b>${label}</b><span>${sub}</span>`;
+    b.addEventListener("click", () => { menu.hidden = true; fn(); });
+    menu.append(b);
+  };
+  add("All pens, one file", "stops (M0) to change the pen between layers", () => gcodeFile());
+  for (const [l, i] of used) add(`<i class="swatch" style="background:${l.color}"></i>${esc(l.name)} only`, `${l.items.length.toLocaleString()} pen-downs`, () => gcodeFile([i]));
+  menu.hidden = false;
 });
+document.addEventListener("click", (e) => { if (!menu.hidden && !(e.target as HTMLElement).closest(".menu")) menu.hidden = true; });
 $("dl-svg").addEventListener("click", () => {
   if (!result) return;
-  download(writeSvg(result.drawing, S), `${baseName()}.svg`, "image/svg+xml");
+  download(writeSvg(result.drawing), `${baseName()}.svg`, "image/svg+xml");
 });
 
 // ---------- start ----------
 
 updaters.forEach((u) => u());
-loadImage().then((b) => (b ? useImage(b, (b as File).name || "saved image") : useImage(sampleImage(), "Test card")));
+loadImage().then(async (b) => {
+  if (b) await openImage(b, (b as File).name || "saved image");
+  else await openImage(await sampleImage(), "Test card");
+});

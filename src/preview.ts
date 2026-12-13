@@ -5,9 +5,7 @@
 import type { Drawing, Place } from "./core/types";
 
 export interface Show {
-  penWidth: number;
-  penColor: string;
-  upto: number; // 0..1 of the items, in drawing order
+  upto: number; // 0..1 of all items, in drawing order (layer after layer)
   travel: boolean;
   image: boolean;
   margin: number;
@@ -29,11 +27,14 @@ export class Preview {
   private place: Place | null = null;
   private img: CanvasImageSource | null = null;
   private show: Show | null = null;
-  private ink = new Path2D();
-  private dots = new Path2D();
+  private ink: Path2D[] = [];
+  private dots: Path2D[] = [];
   private trav = new Path2D();
-  private builtFor = "";
+  private built = 0; // items already in the paths
+  private bx = 0; // where the pen was after the last built item
+  private by = 0;
   moveMode = false;
+  marker = false; // show where the pen is (during the animation)
 
   constructor(private canvas: HTMLCanvasElement, private hooks: MoveHooks) {
     this.ctx = canvas.getContext("2d")!;
@@ -85,7 +86,7 @@ export class Preview {
     this.place = place;
     this.img = img;
     this.show = show;
-    this.builtFor = "";
+    this.built = -1;
     if (sizeChanged || !this.fitted) this.fit();
     else this.render();
   }
@@ -121,36 +122,53 @@ export class Preview {
     this.render();
   }
 
+  /** Bring the paths up to `upto`, adding only the new items when it grew. */
   private build() {
     const d = this.drawing!, sh = this.show!;
-    const key = `${sh.upto}|${sh.penWidth}`;
-    if (key === this.builtFor) return;
-    this.builtFor = key;
-    const ink = new Path2D(), dots = new Path2D(), trav = new Path2D();
-    const last = Math.round(d.items.length * sh.upto);
-    const pr = sh.penWidth / 2;
-    let px = 0, py = 0;
-    for (let i = 0; i < last; i++) {
-      const it = d.items[i];
-      if (it.kind === "line") {
-        const p = it.pts;
-        trav.moveTo(px, py); trav.lineTo(p[0], p[1]);
-        if (p.length === 2) { dots.moveTo(p[0] + pr, p[1]); dots.arc(p[0], p[1], pr, 0, 2 * Math.PI); }
-        else {
-          ink.moveTo(p[0], p[1]);
-          for (let k = 2; k < p.length; k += 2) ink.lineTo(p[k], p[k + 1]);
-        }
-        px = p[p.length - 2]; py = p[p.length - 1];
-      } else {
-        trav.moveTo(px, py); trav.lineTo(it.cx + it.r[0], it.cy);
-        for (const r of it.r) {
-          if (r <= 0) { dots.moveTo(it.cx + pr, it.cy); dots.arc(it.cx, it.cy, pr, 0, 2 * Math.PI); }
-          else { ink.moveTo(it.cx + r, it.cy); ink.arc(it.cx, it.cy, r, 0, 2 * Math.PI); }
-        }
-        px = it.cx + it.r[it.r.length - 1]; py = it.cy;
-      }
+    const total = d.layers.reduce((a, l) => a + l.items.length, 0);
+    const want = Math.round(total * sh.upto);
+    if (this.built < 0 || want < this.built) {
+      this.ink = d.layers.map(() => new Path2D());
+      this.dots = d.layers.map(() => new Path2D());
+      this.trav = new Path2D();
+      this.built = 0;
+      this.bx = this.by = 0;
     }
-    this.ink = ink; this.dots = dots; this.trav = trav;
+    if (want === this.built) return;
+    let base = 0;
+    for (let li = 0; li < d.layers.length; li++) {
+      const L = d.layers[li], ink = this.ink[li], dots = this.dots[li], trav = this.trav;
+      const pr = L.width / 2;
+      const from = Math.max(0, this.built - base), to = Math.min(L.items.length, want - base);
+      for (let i = from; i < to; i++) {
+        const it = L.items[i];
+        if (i === 0) { this.bx = 0; this.by = 0; } // each pen starts from the origin
+        if (it.kind === "line") {
+          const p = it.pts;
+          trav.moveTo(this.bx, this.by); trav.lineTo(p[0], p[1]);
+          if (p.length === 2) { dots.moveTo(p[0] + pr, p[1]); dots.arc(p[0], p[1], pr, 0, 2 * Math.PI); }
+          else {
+            ink.moveTo(p[0], p[1]);
+            for (let k = 2; k < p.length; k += 2) ink.lineTo(p[k], p[k + 1]);
+          }
+          this.bx = p[p.length - 2]; this.by = p[p.length - 1];
+        } else {
+          trav.moveTo(this.bx, this.by); trav.lineTo(it.cx + it.r[0], it.cy);
+          for (const r of it.r) {
+            if (r <= 0) { dots.moveTo(it.cx + pr, it.cy); dots.arc(it.cx, it.cy, pr, 0, 2 * Math.PI); }
+            else { ink.moveTo(it.cx + r, it.cy); ink.arc(it.cx, it.cy, r, 0, 2 * Math.PI); }
+          }
+          this.bx = it.cx + it.r[it.r.length - 1]; this.by = it.cy;
+        }
+      }
+      base += L.items.length;
+    }
+    this.built = want;
+  }
+
+  /** Where the pen is now (paper mm), for the animation's marker. */
+  penAt(): [number, number] {
+    return [this.bx, this.by];
   }
 
   render() {
@@ -195,11 +213,21 @@ export class Preview {
     c.setTransform(s, 0, 0, -s, this.ox, this.oy + H * s);
     c.lineCap = "round";
     c.lineJoin = "round";
-    c.strokeStyle = sh.penColor;
-    c.fillStyle = sh.penColor;
-    c.lineWidth = sh.penWidth;
-    c.stroke(this.ink);
-    c.fill(this.dots);
+    d.layers.forEach((L, li) => {
+      if (!this.ink[li]) return;
+      c.strokeStyle = L.color;
+      c.fillStyle = L.color;
+      c.lineWidth = L.width;
+      c.stroke(this.ink[li]);
+      c.fill(this.dots[li]);
+    });
+    if (this.marker) {
+      c.beginPath();
+      c.arc(this.bx, this.by, 6 / s, 0, 2 * Math.PI);
+      c.lineWidth = 2 / s;
+      c.strokeStyle = "rgba(200,70,40,.9)";
+      c.stroke();
+    }
     if (sh.travel) {
       c.strokeStyle = "rgba(190,60,40,.55)";
       c.lineWidth = Math.max(1 / s, 0.05);

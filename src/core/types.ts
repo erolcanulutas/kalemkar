@@ -12,11 +12,19 @@ export type Item =
   | { kind: "line"; pts: number[] }
   | { kind: "rings"; cx: number; cy: number; r: number[] };
 
-/** Everything the pen draws, in drawing order. */
+/** What one pen draws, in drawing order. */
+export interface PenLayer {
+  name: string;
+  color: string;
+  width: number; // pen tip, mm
+  items: Item[];
+}
+
+/** Everything drawn on one sheet: the pens in the order they are used. */
 export interface Drawing {
   width: number;
   height: number;
-  items: Item[];
+  layers: PenLayer[];
 }
 
 /** Where the image sits on the paper (mm, Y up): its centre, size, turn (degrees, counter-clockwise) and mirror. */

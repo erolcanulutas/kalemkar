@@ -3,10 +3,11 @@
 // pattern moves and turns with the image.
 
 import type { Item, Rect } from "./types";
-import type { Settings } from "./settings";
+import type { Layer } from "./settings";
 import type { Tone } from "./tone";
 import { simplify } from "./simplify";
 import { outline } from "./outline";
+import { stipple, tsp } from "./stipple";
 
 const RAD = Math.PI / 180;
 
@@ -32,7 +33,7 @@ function rows(t: Tone, spacing: number, deg: number, offset = 0) {
 }
 
 /** Classic halftone: a grid of dots at the screen angle whose area follows the darkness. */
-export function halftone(t: Tone, s: Settings): Item[] {
+export function halftone(t: Tone, s: Layer): Item[] {
   const pen = s.pen.width;
   const p = s.halftone;
   const cell = Math.max(p.cell, pen);
@@ -74,7 +75,7 @@ export function halftone(t: Tone, s: Settings): Item[] {
 }
 
 /** Hatching: straight lines in up to four directions, each layer for a darker tone. */
-export function hatch(t: Tone, s: Settings): Item[] {
+export function hatch(t: Tone, s: Layer): Item[] {
   const p = s.hatch;
   const layers = Math.max(1, Math.min(4, Math.round(p.layers)));
   const spacing = Math.max(p.spacing, s.pen.width * 0.5);
@@ -105,7 +106,7 @@ export function hatch(t: Tone, s: Settings): Item[] {
 type Guide = { x: number; y: number; nx: number; ny: number };
 
 /** Squiggle: guide paths (lines, a spiral or circles) that wave harder and faster where the image is darker. */
-export function squiggle(t: Tone, s: Settings): Item[] {
+export function squiggle(t: Tone, s: Layer): Item[] {
   const p = s.squiggle;
   const spacing = Math.max(p.spacing, s.pen.width);
   const amp = Math.max(0, spacing / 2 - s.pen.width / 2) * 0.95;
@@ -177,7 +178,7 @@ export function squiggle(t: Tone, s: Settings): Item[] {
   return items;
 }
 
-export function generate(t: Tone, s: Settings): Item[] {
+export function generate(t: Tone, s: Layer): Item[] {
   if (!t.bounds) return [];
   switch (s.style) {
     case "hatch":
@@ -186,6 +187,10 @@ export function generate(t: Tone, s: Settings): Item[] {
       return squiggle(t, s);
     case "outline":
       return outline(t, s);
+    case "stipple":
+      return stipple(t, s);
+    case "tsp":
+      return tsp(t, s);
     default:
       return halftone(t, s);
   }

@@ -1,26 +1,37 @@
-// Generates the drawing off the main thread.
+// Generates the drawing off the main thread: one pen layer per enabled layer.
 
 import { Tone } from "./core/tone";
 import { generate } from "./core/styles";
 import { order } from "./core/order";
-import { stats } from "./core/output";
-import { drawArea, paperSize, placeImage, type Settings } from "./core/settings";
-import type { Drawing } from "./core/types";
+import { channel, drawArea, paperSize, placeImage, type Settings } from "./core/settings";
+import type { Drawing, PenLayer } from "./core/types";
 
-let img: { lum: Float32Array; w: number; h: number } | null = null;
+let img: { rgba: Uint8ClampedArray; w: number; h: number } | null = null;
+const channels = new Map<string, Float32Array>();
 
-export type Req = { type: "image"; lum: Float32Array; w: number; h: number } | { type: "run"; id: number; settings: Settings };
+export type Req = { type: "image"; rgba: Uint8ClampedArray; w: number; h: number } | { type: "run"; id: number; settings: Settings };
 
 self.onmessage = (e: MessageEvent<Req>) => {
   const msg = e.data;
-  if (msg.type === "image") { img = { lum: msg.lum, w: msg.w, h: msg.h }; return; }
+  if (msg.type === "image") {
+    img = { rgba: msg.rgba, w: msg.w, h: msg.h };
+    channels.clear();
+    return;
+  }
   if (!img) return;
   const s = msg.settings;
   const t0 = performance.now();
   const { w, h } = paperSize(s);
   const place = placeImage(s, img.w, img.h);
-  const tone = new Tone(img.lum, img.w, img.h, s.image, place, drawArea(s));
-  const items = order(generate(tone, s), 0, 0);
-  const drawing: Drawing = { width: w, height: h, items };
-  self.postMessage({ id: msg.id, drawing, place, stats: stats(drawing, s), ms: performance.now() - t0 });
+  const clip = drawArea(s);
+  const layers: PenLayer[] = s.layers.map((l) => {
+    if (!l.on) return { name: l.name, color: l.pen.color, width: l.pen.width, items: [] };
+    const key = l.source === "color" ? `color|${l.sourceColor}|${l.sourceTol}` : l.source;
+    let lum = channels.get(key);
+    if (!lum) channels.set(key, (lum = channel(img!.rgba, img!.w * img!.h, l)));
+    const tone = new Tone(lum, img!.w, img!.h, l.tone, place, clip);
+    return { name: l.name, color: l.pen.color, width: l.pen.width, items: order(generate(tone, l), 0, 0) };
+  });
+  const drawing: Drawing = { width: w, height: h, layers };
+  self.postMessage({ id: msg.id, drawing, place, ms: performance.now() - t0 });
 };

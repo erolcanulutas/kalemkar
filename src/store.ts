@@ -1,6 +1,6 @@
 // Settings in localStorage, the image in IndexedDB (too big for localStorage).
 
-import { withDefaults, type Settings } from "./core/settings";
+import { withDefaults, withLayerDefaults, type Layer, type Settings } from "./core/settings";
 
 const KEY = "kalemkar.settings";
 
@@ -45,4 +45,21 @@ export async function loadImage(): Promise<Blob | null> {
   } catch {
     return null;
   }
+}
+
+// ---------- user presets: named layer stacks ----------
+
+const PKEY = "kalemkar.presets";
+
+export function loadPresets(): { name: string; layers: Layer[] }[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(PKEY) ?? "[]");
+    return Array.isArray(list) ? list.map((p: any) => ({ name: String(p.name), layers: (p.layers ?? []).map(withLayerDefaults) })) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePresets(list: { name: string; layers: Layer[] }[]) {
+  try { localStorage.setItem(PKEY, JSON.stringify(list)); } catch { /* storage full */ }
 }

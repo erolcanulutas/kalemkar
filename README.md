@@ -22,8 +22,11 @@ pen (*kalem*); a *kalemkâr* is the artist who does it. Sister project of
 - [x] ⓘ help on every setting; *Before you draw*: an air-run frame file (pen up, stops
       at each corner) and a pen-pressure test (7 lines round Pen down Z); optional M0
       pauses every N minutes to check the pen
-- [ ] Stacked styles (e.g. outline + hatching on one sheet), several pens / colours
-- [ ] More styles: stippling, TSP art; drawing animation; saved presets
+- [x] **Layers / pens:** any number of layers, each with its own style, tone, pen and
+      tone source (lightness, CMYK inks, or near a colour); one G-code per pen or one file
+      with M0 pen changes; SVG with one Inkscape layer per pen
+- [x] Stippling (weighted Voronoi) and one-line TSP art; drawing animation; built-in and
+      saved presets; settings file export/import; crop; AI background removal
 - [ ] Multiple pens / colors
 
 See [PLAN.md](PLAN.md) for the design.
@@ -50,9 +53,21 @@ the margins. **G-code** draws it with the pen on Z:
 | Halftone | A rotated grid of dots, each dot's area following the darkness |
 | Hatching | Straight lines in up to four directions, each layer for a darker tone |
 | Squiggle | Lines (any direction), a spiral or circles that wave harder and faster where the image is darker |
+| Stippling | Evenly spaced dots, denser where darker (weighted Voronoi stippling, Lloyd relaxation) |
+| One line (TSP) | The stippling dots joined into one winding line (nearest neighbour + 2-opt); the pen lifts only over long jumps |
 | Outline | *Contours of tone*: one line per tone step, like a contour map. *Edges*: the outlines of shapes (zero crossings of a difference of blurs, kept where the tone changes fast) |
 
-Everything runs locally in the browser; images are never uploaded. Settings and the
+**Layers** are pens. Each has its own style, tone and pen; they are drawn top to bottom.
+A layer's *source* picks what it draws: the image's lightness, one CMYK ink (four
+layers make a colour print), or the parts near a chosen colour. With several layers the
+G-code button offers one file per pen or one file that stops (M0) for each pen change.
+**Presets** load ready-made layer stacks (CMYK halftone, outline + hatching, …) or your
+own.
+
+Everything runs locally in the browser; images are never uploaded. Background removal
+uses [ORMBG](https://huggingface.co/onnx-community/ormbg-ONNX) (Apache-2.0) via
+[transformers.js](https://github.com/huggingface/transformers.js), downloaded on first
+use and cached. Settings and the
 last image are kept in the browser.
 
 ## Development

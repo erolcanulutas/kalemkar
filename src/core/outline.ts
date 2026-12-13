@@ -4,7 +4,7 @@
 // - edges:  zero crossings of a difference of blurs (DoG), kept where the tone changes fast
 
 import type { Item } from "./types";
-import type { Settings } from "./settings";
+import type { Layer } from "./settings";
 import type { Tone } from "./tone";
 import { simplify } from "./simplify";
 
@@ -164,7 +164,7 @@ function contours(g: Grid, T: number): number[][] {
   return lines;
 }
 
-function levels(t: Tone, s: Settings): Item[] {
+function levels(t: Tone, s: Layer): Item[] {
   const p = s.outline;
   const g = sampleGrid(t, p.detail, p.smooth);
   const n = Math.max(1, Math.min(20, Math.round(p.levels)));
@@ -173,7 +173,7 @@ function levels(t: Tone, s: Settings): Item[] {
   return out;
 }
 
-function edges(t: Tone, s: Settings): Item[] {
+function edges(t: Tone, s: Layer): Item[] {
   const p = s.outline;
   const fine = sampleGrid(t, p.detail, p.smooth);
   const { nx, ny, res, x0, y0 } = fine;
@@ -208,6 +208,6 @@ function edges(t: Tone, s: Settings): Item[] {
   return out;
 }
 
-export function outline(t: Tone, s: Settings): Item[] {
+export function outline(t: Tone, s: Layer): Item[] {
   return s.outline.mode === "edges" ? edges(t, s) : levels(t, s);
 }
