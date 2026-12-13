@@ -19,9 +19,21 @@ Sister project of `kundekar`, with the same stack and the same deploy.
 - `src/core/` is DOM-free: image → strokes (`Drawing`) → G-code / SVG.
 - Everything runs locally in the browser; images are never uploaded.
 
-## 3. Open questions
+## 3. Decisions (2026-12-13)
 
-- Machine controller and G-code dialect (Mach3 .tap like Kundekar? GRBL?).
-- Pen holder: spring-loaded on Z, or a servo/solenoid (M3/M5)?
-- Pen-down Z, pen-up Z, draw and travel feeds.
-- Typical paper/board sizes and pen widths.
+- **Output:** every common G-code flavour, Mach3 (.tap) first; also GRBL (.nc) and
+  generic (.gcode). Metric, absolute, G91.1 incremental arc centres.
+- **Pen holder on Z.** Pen up/down is a Z move; both heights are settings. Defaults:
+  down −0.5 mm (Z0 = tip touching the paper), up 2 mm. Every halftone dot is one lift,
+  so the lift height drives drawing time; 5 mm is safe but slow.
+- **Paper:** presets from A5 to A0, B sizes, US sizes and posters up to 70×100, plus a
+  custom size; portrait or landscape; a margin.
+- **Order:** greedy nearest neighbour on item ends (items may run backwards), with a
+  spatial grid so 100k dots order in well under a second.
+
+## 4. Next
+
+- Outline style (edge detection → vector contours).
+- Stippling (weighted Voronoi), spiral, TSP art.
+- Several pens / colours (one file per pen).
+- Servo pen holders (M3 S / M5) as an option.

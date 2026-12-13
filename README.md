@@ -2,7 +2,7 @@
 
 Pen-plotter art for a CNC with a pen holder, in the browser.
 
-**Open the app:** https://erolcanulutas.github.io/kalemkar/ (coming soon)
+**Open the app:** https://erolcanulutas.github.io/kalemkar/
 
 Kalemkar turns an image into line art a pen can draw: halftone, stippling, hatching,
 outline and similar styles. It outputs G-code for the CNC (pen up/down on Z) and SVG.
@@ -14,12 +14,33 @@ pen (*kalem*); a *kalemkâr* is the artist who does it. Sister project of
 ## Roadmap
 
 - [x] Repo setup
-- [ ] **MVP 1:** image in, one style (halftone), real-scale preview, G-code and SVG out
-- [ ] More styles: stippling, hatching / cross-hatching, outline, spiral, squiggle
-- [ ] Path optimisation (shortest pen-up travel), drawing-time estimate
+- [x] **MVP 1:** image in, real-scale preview, G-code (Mach3 .tap, GRBL .nc, generic) and SVG out;
+      halftone, hatching and squiggle; nearest-neighbour drawing order; time estimate;
+      paper presets from A5 to 70×100 posters or a custom size
+- [ ] More styles: outline, stippling, spiral, TSP art
 - [ ] Multiple pens / colors
 
 See [PLAN.md](PLAN.md) for the design.
+
+## How it works
+
+Pick an image, a paper size and a style; the preview shows the drawing at real scale
+with the real pen width. **G-code** draws it with the pen on Z:
+
+- X0 Y0 = the paper's bottom-left corner (or its centre), Z0 = the pen tip just touching
+  the paper.
+- Pen down is a feed move to *Pen down Z* (default −0.5 mm, a little pressure on a
+  spring-loaded holder); pen up is a rapid to *Pen up Z* (default 2 mm).
+- Halftone dots are filled with concentric full circles (G2), so files stay small.
+
+| Style | What it draws |
+|---|---|
+| Halftone | A rotated grid of dots, each dot's area following the darkness |
+| Hatching | Straight lines in up to four directions, each layer for a darker tone |
+| Squiggle | Parallel lines that wave harder and faster where the image is darker |
+
+Everything runs locally in the browser; images are never uploaded. Settings and the
+last image are kept in the browser.
 
 ## Development
 
