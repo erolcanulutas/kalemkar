@@ -519,7 +519,7 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
   const b = section("Image");
   const open = document.createElement("label");
   open.className = "open";
-  open.innerHTML = `<input id="file" type="file" accept="image/*" hidden /><b>Open image…</b><span id="img-info">or drop one on the preview</span>`;
+  open.innerHTML = `<input id="file" type="file" accept="image/*,.svg" hidden /><b>Open image…</b><span id="img-info">or drop one on the preview</span>`;
   b.append(open);
   const bg = check(b, "Remove background", "image.removeBg");
   const bgStatus = document.createElement("span");
@@ -831,11 +831,55 @@ async function openImage(src: Blob, name: string) {
   await run();
 }
 
+const isSvg = (b: Blob, name: string) => b.type === "image/svg+xml" || /\.svgz?$/i.test(name);
+
+/**
+ * The picture as a bitmap. Browsers cannot decode SVG with createImageBitmap, so an SVG
+ * is drawn through an <img> onto white paper, about 2000 px on its long side (SVGs that
+ * give only a viewBox, or a tiny size, still come out sharp).
+ */
+async function decode(b: Blob, name: string): Promise<ImageBitmap> {
+  if (!isSvg(b, name)) return createImageBitmap(b);
+  let text = await b.text();
+  // without a width and height some browsers give the image no size at all: take the viewBox's
+  const vb = text.match(/<svg[^>]*\bviewBox\s*=\s*["']\s*[-\d.e]+[\s,]+[-\d.e]+[\s,]+([\d.e]+)[\s,]+([\d.e]+)/i);
+  const tag = text.match(/<svg\b[^>]*>/i)?.[0] ?? "";
+  if (vb && !/\bwidth\s*=/.test(tag)) text = text.replace(/<svg\b/i, `<svg width="${vb[1]}" height="${vb[2]}"`);
+  const url = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    let w = img.naturalWidth || (vb ? +vb[1] : 1000), h = img.naturalHeight || (vb ? +vb[2] : 1000);
+    const k = 2000 / Math.max(w, h);
+    w = Math.max(1, Math.round(w * k));
+    h = Math.max(1, Math.round(h * k));
+    const cv = document.createElement("canvas");
+    cv.width = w;
+    cv.height = h;
+    const c = cv.getContext("2d")!;
+    c.fillStyle = "#fff"; // transparent parts are paper
+    c.fillRect(0, 0, w, h);
+    c.drawImage(img, 0, 0, w, h);
+    return createImageBitmap(cv);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function bitmapPng(b: ImageBitmap): Promise<Blob> {
+  const c = document.createElement("canvas");
+  c.width = b.width;
+  c.height = b.height;
+  c.getContext("2d")!.drawImage(b, 0, 0);
+  return new Promise((r) => c.toBlob((x) => r(x!), "image/png"));
+}
+
 /** Crop, remove the background if asked, scale to at most 1600 px and hand the pixels to the worker. */
 async function prepare() {
   if (!srcBlob) return;
   const key = prepKey();
-  const bmp = await createImageBitmap(srcBlob);
+  const bmp = await decode(srcBlob, srcName);
   srcBmp = bmp;
   srcW = bmp.width;
   srcH = bmp.height;
@@ -854,7 +898,8 @@ async function prepare() {
     const status = (t: string) => ($("bg-status").textContent = t);
     try {
       if (!mask || mask.for !== srcBlob) {
-        const m = await removeBackground(srcBlob, status);
+        const input = isSvg(srcBlob, srcName) ? await bitmapPng(bmp) : srcBlob; // the model reads pixels, not SVG
+        const m = await removeBackground(input, status);
         mask = { for: srcBlob, bmp: await createImageBitmap(m) };
       }
       // Paint white wherever the mask says background.
