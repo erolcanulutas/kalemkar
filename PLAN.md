@@ -48,5 +48,5 @@ Sister project of `kundekar`, with the same stack and the same deploy.
 
 ## 4. Next
 
-- Variable-size stipple dots; flow-field / hatching along image contours.
+- Flow-field / hatching along image contours.
 - Simulated drawing time per layer in the G-code menu.
