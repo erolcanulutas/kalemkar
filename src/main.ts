@@ -212,7 +212,7 @@ function row(parent: HTMLElement, label: string, input: HTMLElement, hint = "", 
   lw.className = "lbl";
   const lab = document.createElement("label");
   lab.textContent = label;
-  const target = input.matches("input, select") ? input : input.querySelector<HTMLElement>("input, select");
+  const target = input.matches("input, select, textarea") ? input : input.querySelector<HTMLElement>("input, select, textarea");
   if (target && label) {
     if (!target.id) target.id = `f${++uid}`;
     lab.htmlFor = target.id;
@@ -333,6 +333,9 @@ const STYLES: [StyleId, string, string][] = [
   ["tsp", "One line", "A single winding line"],
   ["flow", "Flow lines", "Lines along the shapes"],
   ["ridges", "Ridges", "Rows lifted by darkness"],
+  ["truchet", "Truchet", "Arc tiles, bands by tone"],
+  ["circles", "Circles", "Packed circles by tone"],
+  ["text", "Text", "Words or a signature"],
 ];
 const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
 
@@ -618,7 +621,37 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
   num(rg, "Height", "L.ridges.height", { min: 0, max: 100, step: 0.5, unit: "mm", hint: "how far black lifts a row" });
   num(rg, "Direction", "L.ridges.angle", { min: -180, max: 180, step: 1, unit: "°" });
   num(rg, "Smoothing", "L.ridges.smooth", { min: 0, max: 20, step: 0.1, unit: "mm" });
-  b.append(ht, hh, sq, ol, st, ts, fl, rg);
+  const tr = document.createElement("div");
+  num(tr, "Tile size", "L.truchet.cell", { min: 1, max: 100, step: 0.5, unit: "mm" });
+  num(tr, "Arcs in black", "L.truchet.lines", { min: 1, max: 20, step: 1, hint: "per corner; lighter tiles get fewer" });
+  num(tr, "Pattern", "L.truchet.seed", { min: 1, max: 9999, step: 1, hint: "another number turns the tiles differently" });
+  num(tr, "White below", "L.truchet.white", { min: 0, max: 50, step: 1, unit: "%" });
+  const ci = document.createElement("div");
+  num(ci, "Smallest", "L.circles.minR", { min: 0.1, max: 50, step: 0.1, unit: "mm", hint: "radius in black" });
+  num(ci, "Biggest", "L.circles.maxR", { min: 0.1, max: 100, step: 0.1, unit: "mm", hint: "radius in light tones" });
+  num(ci, "Gap", "L.circles.gap", { min: 0, max: 20, step: 0.1, unit: "mm" });
+  slider(ci, "Curve", "L.circles.curve", 0.3, 3, 0.05, (v) => v.toFixed(2));
+  num(ci, "Pattern", "L.circles.seed", { min: 1, max: 9999, step: 1 });
+  num(ci, "White below", "L.circles.white", { min: 0, max: 50, step: 1, unit: "%" });
+  const tx = document.createElement("div");
+  const ta = document.createElement("textarea");
+  ta.rows = 2;
+  ta.addEventListener("change", () => { L().text.text = ta.value; changed(); });
+  updaters.push(() => { if (document.activeElement !== ta) ta.value = L().text.text; });
+  row(tx, "Text", ta, "Enter for a new line", "text.text", "L.text.text");
+  select(tx, "Font", "L.text.font", [["cursive", "Handwriting"], ["serif", "Serif"], ["sans-serif", "Sans serif"], ["monospace", "Typewriter"]]);
+  check(tx, "Bold", "L.text.bold");
+  num(tx, "Size", "L.text.size", { min: 1, max: 500, step: 0.5, unit: "mm" });
+  num(tx, "Move X", "L.text.x", { min: -5000, max: 5000, step: 1, unit: "mm", hint: "from the paper's centre" });
+  num(tx, "Move Y", "L.text.y", { min: -5000, max: 5000, step: 1, unit: "mm" });
+  buttons(tx, "", [
+    ["Bottom right", () => { const { w, h } = paperSize(S); L().text.x = w / 2 - S.paper.margin - L().text.size * 2.5; L().text.y = -h / 2 + S.paper.margin / 2; L().text.angle = 0; }, "where a signature goes"],
+    ["Centre", () => { L().text.x = 0; L().text.y = 0; }],
+  ]);
+  num(tx, "Angle", "L.text.angle", { min: -180, max: 180, step: 1, unit: "°" });
+  select(tx, "Draw", "L.text.fill", [["outline", "Outlines"], ["hatch", "Filled with lines"], ["both", "Outlines and fill"]]);
+  const txSp = num(tx, "Fill spacing", "L.text.spacing", { min: 0.1, max: 10, step: 0.05, unit: "mm" });
+  b.append(ht, hh, sq, ol, st, ts, fl, rg, tr, ci, tx);
   updaters.push(() => {
     const l = L();
     ht.hidden = l.style !== "halftone";
@@ -629,6 +662,10 @@ const styleName = (id: StyleId) => STYLES.find((s) => s[0] === id)![1];
     ts.hidden = l.style !== "tsp";
     fl.hidden = l.style !== "flow";
     rg.hidden = l.style !== "ridges";
+    tr.hidden = l.style !== "truchet";
+    ci.hidden = l.style !== "circles";
+    tx.hidden = l.style !== "text";
+    txSp.hidden = l.text.fill === "outline";
     sqAngle.hidden = sqDirs.hidden = l.squiggle.path !== "lines";
     olLevels.hidden = l.outline.mode !== "levels";
     olEdges.hidden = l.outline.mode !== "edges";

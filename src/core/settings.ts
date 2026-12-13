@@ -1,6 +1,6 @@
 import type { Place, Rect } from "./types";
 
-export type StyleId = "halftone" | "hatch" | "squiggle" | "outline" | "stipple" | "tsp" | "flow" | "ridges";
+export type StyleId = "halftone" | "hatch" | "squiggle" | "outline" | "stipple" | "tsp" | "flow" | "ridges" | "truchet" | "circles" | "text";
 export type Dialect = "mach3" | "grbl" | "generic";
 /** Where a layer's tone comes from: lightness, a CMYK ink, or closeness to a colour. */
 export type Source = "lum" | "c" | "m" | "y" | "k" | "color";
@@ -31,6 +31,19 @@ export interface Layer {
   tsp: { dots: number; iters: number; improve: number; maxJump: number };
   flow: { minSpace: number; maxSpace: number; angle: number; follow: number; smooth: number; minLen: number; white: number };
   ridges: { spacing: number; height: number; angle: number; smooth: number; minLen: number };
+  truchet: { cell: number; lines: number; seed: number; white: number };
+  circles: { minR: number; maxR: number; gap: number; curve: number; seed: number; white: number };
+  text: {
+    text: string;
+    font: "serif" | "sans-serif" | "cursive" | "monospace";
+    bold: boolean;
+    size: number; // letter height (font size), mm
+    x: number; // centre of the text from the paper's centre, mm
+    y: number;
+    angle: number;
+    fill: "outline" | "hatch" | "both";
+    spacing: number; // hatch line spacing, mm
+  };
 }
 
 export interface Settings {
@@ -74,6 +87,9 @@ export const STYLE_NAMES: Record<StyleId, string> = {
   tsp: "One line",
   flow: "Flow lines",
   ridges: "Ridges",
+  truchet: "Truchet",
+  circles: "Circles",
+  text: "Text",
 };
 
 export const DEFAULT_LAYER: Layer = {
@@ -94,6 +110,9 @@ export const DEFAULT_LAYER: Layer = {
   tsp: { dots: 3000, iters: 10, improve: 2, maxJump: 8 },
   flow: { minSpace: 0.8, maxSpace: 5, angle: 0, follow: 0.85, smooth: 2, minLen: 3, white: 5 },
   ridges: { spacing: 3, height: 9, angle: 0, smooth: 1, minLen: 1 },
+  truchet: { cell: 6, lines: 4, seed: 1, white: 5 },
+  circles: { minR: 0.6, maxR: 6, gap: 0.3, curve: 1, seed: 1, white: 3 },
+  text: { text: "Kalemkâr", font: "cursive", bold: false, size: 14, x: 0, y: 0, angle: 0, fill: "outline", spacing: 0.4 },
 };
 
 export const DEFAULTS: Settings = {

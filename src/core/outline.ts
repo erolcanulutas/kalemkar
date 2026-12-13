@@ -86,7 +86,7 @@ const SEGS: number[][][] = [
   [[2, 3]], [[0, 2]], [], [[1, 2]], [[3, 1]], [[0, 1]], [[3, 0]], [],
 ];
 
-function contours(g: Grid, T: number): number[][] {
+export function contours(g: Grid, T: number): number[][] {
   const { nx, ny, v, res, x0, y0 } = g;
   const pt = new Map<number, [number, number]>();
   const link = new Map<number, number[]>();

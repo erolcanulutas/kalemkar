@@ -48,4 +48,4 @@ Sister project of `kundekar`, with the same stack and the same deploy.
 
 ## 4. Next
 
-- Ideas: Truchet tiles, circle packing, text and signature layer.
+- Ideas: single-line (Hershey) fonts for text, so letters are one stroke instead of outlines.

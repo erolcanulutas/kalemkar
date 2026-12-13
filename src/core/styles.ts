@@ -10,6 +10,7 @@ import { simplify } from "./simplify";
 import { outline } from "./outline";
 import { stipple, tsp } from "./stipple";
 import { flow, ridges } from "./flow";
+import { circles, truchet } from "./tiles";
 
 const RAD = Math.PI / 180;
 
@@ -184,6 +185,12 @@ export function generate(t: Tone, s: Layer): Item[] {
       return flow(t, s);
     case "ridges":
       return ridges(t, s);
+    case "truchet":
+      return truchet(t, s);
+    case "circles":
+      return circles(t, s);
+    case "text":
+      return []; // drawn by the worker, which can render fonts
     default:
       return halftone(t, s);
   }

@@ -33,6 +33,7 @@ pen (*kalem*); a *kalemkâr* is the artist who does it. Sister project of
       hatching, fewer lifts); stippling with dot size by tone
 - [x] Flow lines (evenly spaced streamlines along the image's contours) and Ridges
       (rows lifted by darkness, hidden lines removed); time per pen in the G-code menu
+- [x] Truchet tiles, circle packing, and a text / signature layer
 
 See [PLAN.md](PLAN.md) for the design.
 
@@ -62,6 +63,9 @@ the margins. **G-code** draws it with the pen on Z:
 | One line (TSP) | The stippling dots joined into one winding line (nearest neighbour + 2-opt); the pen lifts only over long jumps |
 | Flow lines | Evenly spaced streamlines (Jobard & Lefer) running along the tone contours, closer where darker; straight at a base direction where the image is flat |
 | Ridges | Parallel rows lifted by the darkness under them; rows in front hide the ones behind (a horizon per position) |
+| Truchet | Square tiles with quarter arcs round two opposite corners, turned at random; darker tiles get more concentric arcs, so the bands thicken with the tone |
+| Circles | Circles packed without touching: small and close where dark, big where light |
+| Text | Words or a signature in any font on your computer, as outlines, line fill or both; independent of the image |
 | Outline | *Contours of tone*: one line per tone step, like a contour map. *Edges*: the outlines of shapes (zero crossings of a difference of blurs, kept where the tone changes fast) |
 
 **Layers** are pens. Each has its own style, tone and pen; they are drawn top to bottom.
