@@ -1,0 +1,31 @@
+# Secrets
+fgt.txt
+*.token
+.env
+
+# Build
+node_modules/
+dist/
+
+# Outputs
+output/
+*.nc
+*.tap
+*.gcode
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+
+# Local test images / scratch (never commit)
+scratch/
+resim/
+SS/
+*.jpg
+*.jpeg
+*.png
+*.webp
+!public/**
